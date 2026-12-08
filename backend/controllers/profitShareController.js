@@ -1,4 +1,38 @@
-const { ProfitShare, User, Contribution, Settings, Expense } = require('../models');
+const { ProfitShare, User, Contribution, Settings, Expense, MembershipApplication } = require('../models');
+
+// Article 38.4 - 38.5: Evaluate dividend eligibility by financial year join date
+const evaluateDividendEligibility = (joinDateValue, targetYear, cutoffMonth = 6) => {
+  if (!joinDateValue || !targetYear) {
+    return { eligible: true, joinDate: joinDateValue || null, reason: null };
+  }
+  const joinDate = new Date(joinDateValue);
+  if (Number.isNaN(joinDate.getTime())) {
+    return { eligible: true, joinDate: null, reason: null };
+  }
+  const joinYear = joinDate.getFullYear();
+  const joinMonth = joinDate.getMonth() + 1;
+  if (joinYear > targetYear) {
+    return {
+      eligible: false,
+      joinDate: joinDate.toISOString(),
+      reason: `Joined in ${joinYear} (after the ${targetYear} financial year).`
+    };
+  }
+  if (joinYear === targetYear && joinMonth > cutoffMonth) {
+    return {
+      eligible: false,
+      joinDate: joinDate.toISOString(),
+      reason: `Joined after month ${cutoffMonth} of ${targetYear}; under Article 38.4–38.5, members joining late in the financial year do not ordinarily qualify for that year's dividend.`
+    };
+  }
+  return {
+    eligible: true,
+    joinDate: joinDate.toISOString(),
+    reason: joinYear === targetYear
+      ? `Joined in month ${joinMonth} of ${targetYear}; eligible subject to minimum contributions and AGM approval (Article 38.5).`
+      : null
+  };
+};
 
 // Get calculated investment and profit data for a period
 const getPeriodData = async (req, res) => {
@@ -39,9 +73,9 @@ const getPeriodData = async (req, res) => {
       attributes: ['id'],
       include: [
         {
-          model: require('../models/MembershipApplication'),
+          model: MembershipApplication,
           as: 'membershipApplication',
-          attributes: ['psn', 'name', 'investment'],
+          attributes: ['psn', 'name', 'investment', 'share_capital', 'created_at'],
           required: true
         },
         {
@@ -57,11 +91,19 @@ const getPeriodData = async (req, res) => {
       ]
     });
 
+    const enforceBylawEligibility = Boolean(req.tenantSettings?.enforce_bylaw_dividend_eligibility);
+    const cutoffMonth = parseInt(req.tenantSettings?.dividend_cutoff_month ?? 6, 10);
+
     // Calculate total investment pool
     let totalInvestmentPool = 0;
     const memberInvestments = [];
 
     membersWithInvestments.forEach(member => {
+      if (enforceBylawEligibility) {
+        const elig = evaluateDividendEligibility(member.membershipApplication?.created_at, year, cutoffMonth);
+        if (!elig.eligible) return;
+      }
+
       const yearlyContribution30Percent = member.contributions?.reduce((sum, contrib) => {
         return sum + (parseFloat(contrib.total_amount || 0) * 0.3);
       }, 0) || 0;
@@ -228,18 +270,32 @@ const getMyProfitShares = async (req, res) => {
 
     console.log('🔍 WHERE clause:', whereClause);
 
-    // Simplified query without includes for testing
     const profitShares = await ProfitShare.findAll({
       where: whereClause,
       order: [['period', 'DESC'], ['created_at', 'DESC']]
     });
 
-    console.log('✅ Found profit shares:', profitShares.length);
-    console.log('✅ Sample profit share:', profitShares[0] || 'None found');
+    let eligibility = null;
+    if (req.tenantSettings?.enforce_bylaw_dividend_eligibility) {
+      const authUser = await User.findByPk(userId, {
+        attributes: ['id', 'membership_application_id'],
+        include: [{ model: MembershipApplication, as: 'membershipApplication', attributes: ['created_at'] }]
+      });
+      const targetYear = period && String(period).match(/\d{4}/)
+        ? parseInt(String(period).match(/\d{4}/)[0], 10)
+        : new Date().getFullYear();
+      const cutoffMonth = parseInt(req.tenantSettings?.dividend_cutoff_month ?? 6, 10);
+      eligibility = evaluateDividendEligibility(
+        authUser?.membershipApplication?.created_at,
+        targetYear,
+        cutoffMonth
+      );
+    }
 
     res.json({
       success: true,
-      profitShares
+      profitShares,
+      eligibility
     });
 
   } catch (error) {
@@ -355,9 +411,10 @@ const calculateProfitShares = async (req, res) => {
 
       const sharePercentage = (memberInvestmentAmount / totalInvestmentAmount) * 100;
       
-      // Calculate 5% interest on 30% total contribution base
+      // For non-interest / NAPPS Bye-Law tenants, distribute strictly from audited surplus without conventional interest
+      const isNonInterestProfit = Boolean(ts.non_interest_profit_sharing) || Boolean(ts.non_interest_school_scheme);
       const contributionBase = parseFloat(memberInvestment.contributionBase || 0);
-      const interestPayout = contributionBase * 0.05;
+      const interestPayout = isNonInterestProfit ? 0 : contributionBase * 0.05;
       
       // Calculate dividend based on share proportion
       const dividendPayout = (memberInvestmentAmount / totalInvestmentAmount) * netProfitForMembers;

@@ -11,6 +11,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { useTenantTerminology } from '../utils/tenantTerminology';
 import { exportToExcel } from '../utils/excel';
 import type { PaginationMeta } from '../types';
+import { LoanApprovalChainStepper, ApprovalChainData } from '../components/Common/LoanApprovalChainStepper';
 
 interface LoanAgreement {
   id: number;
@@ -61,6 +62,7 @@ interface LoanApplication {
   payslipUrl: string;
   currentInvestment?: number;
   guarantor_status?: 'pending' | 'approved' | 'rejected';
+  approval_chain?: ApprovalChainData | null;
 }
 
 const MONTH_NAMES = [
@@ -90,7 +92,10 @@ const LoanApplicationsPage: React.FC = () => {
   const [applications, setApplications] = useState<LoanApplication[]>([]);
   const [loading, setLoading] = useState(true);
   const [actionLoading, setActionLoading] = useState(false);
-  const canApprove = ['admin', 'super_admin', 'chairman'].includes(user?.role || '');
+  const canApprove = [
+    'admin', 'super_admin', 'chairman', 'president',
+    'treasurer', 'financial_secretary', 'secretary', 'assistant_secretary'
+  ].includes(user?.role || '');
   const canDisburse = ['admin', 'super_admin', 'chairman', 'treasurer', 'secretary'].includes(user?.role || '');
   const requestSeqRef = useRef(0);
 
@@ -269,8 +274,8 @@ const LoanApplicationsPage: React.FC = () => {
 
     try {
       setActionLoading(true);
-      await api.post(`/loans/${application.id}/approve`, { amount_approved: amount });
-      toast.success(`Loan approved. You can now disburse the funds.`);
+      const res = await api.post(`/loans/${application.id}/approve`, { amount_approved: amount });
+      toast.success(res.data?.message || 'Loan approved successfully.');
       fetchLoanApplications();
     } catch (error: any) {
       console.error('Error approving loan:', error);
@@ -906,6 +911,11 @@ const LoanApplicationsPage: React.FC = () => {
                   </div>
                 </div>
               </div>
+              <LoanApprovalChainStepper
+                guarantorStatus={selectedApplication.guarantor_status}
+                loanStatus={selectedApplication.status}
+                approvalChain={selectedApplication.approval_chain}
+              />
             </div>
 
             {/* Action Buttons */}

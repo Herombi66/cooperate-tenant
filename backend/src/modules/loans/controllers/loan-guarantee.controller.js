@@ -183,9 +183,11 @@ const getGuaranteeSummary = async (req, res) => {
     }
 };
 
+const legacyLoanController = require('../../../../controllers/loanController');
+
 module.exports = {
   validateGrantor,
-  respondToGuaranteeRequest,
-  getGuaranteeRequests,
-  getGuaranteeSummary
+  respondToGuaranteeRequest: legacyLoanController.respondToGuaranteeRequest,
+  getGuaranteeRequests: legacyLoanController.getGuaranteeRequests,
+  getGuaranteeSummary: legacyLoanController.getGuaranteeSummary
 };

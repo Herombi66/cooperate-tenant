@@ -7,6 +7,7 @@ import { Sidebar } from './Sidebar';
 import { Footer } from './Footer';
 import { TourProvider } from '../../contexts/TourContext';
 import { FmckTourGuide } from '../Tour/FmckTourGuide';
+import { BylawPopupModal } from '../Common/BylawPopupModal';
 
 const AppLayoutContent: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { user, isLoading } = useAuth();
@@ -39,6 +40,7 @@ const AppLayoutContent: React.FC<{ children: React.ReactNode }> = ({ children })
   return (
     <div className="min-h-screen bg-background text-foreground flex flex-col">
       <FmckTourGuide />
+      <BylawPopupModal />
       <Sidebar />
       <div className={`flex-1 flex flex-col min-w-0 transition-all duration-300 ${isSidebarCollapsed ? 'md:ml-16' : 'md:ml-64'}`}>
         <Header />

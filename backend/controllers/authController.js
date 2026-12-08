@@ -43,6 +43,12 @@ const buildProfilePayload = (user, application) => {
   const name = application?.name || user?.membershipApplication?.name || null;
   const email = application?.email || user?.membershipApplication?.email || null;
   const profileImage = application?.profile_image || user?.membershipApplication?.profile_image || null;
+  const appMeta = (application?.metadata && typeof application.metadata === 'object') ? application.metadata : {};
+  const userMeta = (user?.metadata && typeof user.metadata === 'object') ? user.metadata : {};
+  const membershipCategory = appMeta.membership_category || userMeta.membership_category || 'napps_member';
+  const profileCompleted = appMeta.profile_completed !== undefined
+    ? Boolean(appMeta.profile_completed)
+    : (userMeta.profile_completed !== undefined ? Boolean(userMeta.profile_completed) : true);
 
   return {
     id: user.id,
@@ -59,6 +65,12 @@ const buildProfilePayload = (user, application) => {
     can_liquidate_loans: user.can_liquidate_loans,
     can_create_animal_requests: user.can_create_animal_requests,
     is_default_password: user.is_default_password,
+    profile_completed: profileCompleted,
+    bylaw_accepted: appMeta.bylaw_accepted !== undefined ? Boolean(appMeta.bylaw_accepted) : Boolean(userMeta.bylaw_accepted),
+    membership_category: membershipCategory,
+    nin: appMeta.nin || userMeta.nin || null,
+    bvn: appMeta.bvn || userMeta.bvn || null,
+    supporting_document_url: appMeta.supporting_document_url || userMeta.supporting_document_url || null,
     status: user.status,
     profile_image: profileImage,
     created_at: user.created_at,
@@ -326,11 +338,15 @@ const updateProfile = async (req, res) => {
       nextOfKin,
       nextOfKinPhone,
       facilityName,
+      facilityAddress,
       position,
       department,
       yearsOfExperience,
       employeeId,
-      monthlyIncome
+      monthlyIncome,
+      nin,
+      bvn,
+      schoolLga
     } = req.body;
 
     console.log('👤 Update profile request for user:', req.user.id);
@@ -360,24 +376,34 @@ const updateProfile = async (req, res) => {
 
     const application = user.membershipApplication;
 
+    const crypto = require('crypto');
+    const fs = require('fs');
+    const path = require('path');
+    const uploadsDir = path.join(__dirname, '../uploads');
+    if (!fs.existsSync(uploadsDir)) {
+      fs.mkdirSync(uploadsDir, { recursive: true });
+    }
+
+    const profileUploadFile = req.files?.profileImage?.[0] || req.file || null;
+    const documentUploadFile = req.files?.documentFile?.[0] || null;
+
     // Handle profile image upload
     let profileImagePath = application?.profile_image || user.metadata?.profile_image || null;
-    if (req.file) {
-      const crypto = require('crypto');
-      const ext = (req.file.originalname?.split('.').pop() || 'jpg').toLowerCase().replace(/[^a-z0-9]/g, '');
+    if (profileUploadFile) {
+      const ext = (profileUploadFile.originalname?.split('.').pop() || 'jpg').toLowerCase().replace(/[^a-z0-9]/g, '');
       const uniqueFilename = `profile-${crypto.randomBytes(16).toString('hex')}.${ext || 'jpg'}`;
       profileImagePath = `/uploads/${uniqueFilename}`;
-
-      const fs = require('fs');
-      const path = require('path');
-      const uploadsDir = path.join(__dirname, '../uploads');
-      if (!fs.existsSync(uploadsDir)) {
-        fs.mkdirSync(uploadsDir, { recursive: true });
-      }
-
-      const uploadPath = path.join(uploadsDir, uniqueFilename);
-      fs.writeFileSync(uploadPath, req.file.buffer);
+      fs.writeFileSync(path.join(uploadsDir, uniqueFilename), profileUploadFile.buffer);
       console.log('📸 Profile image uploaded:', profileImagePath);
+    }
+
+    let supportingDocPath = application?.metadata?.supporting_document_url || user.metadata?.supporting_document_url || null;
+    if (documentUploadFile) {
+      const ext = (documentUploadFile.originalname?.split('.').pop() || 'pdf').toLowerCase().replace(/[^a-z0-9]/g, '');
+      const uniqueDocName = `profile-doc-${crypto.randomBytes(16).toString('hex')}.${ext || 'pdf'}`;
+      supportingDocPath = `/uploads/${uniqueDocName}`;
+      fs.writeFileSync(path.join(uploadsDir, uniqueDocName), documentUploadFile.buffer);
+      console.log('📄 Profile supporting document uploaded:', supportingDocPath);
     }
 
     // Sanitize fields to prevent PostgreSQL syntax errors with empty strings
@@ -393,8 +419,8 @@ const updateProfile = async (req, res) => {
     }
 
     if (gender !== undefined) {
-      const cleanGender = String(gender || '').trim();
-      sanitizedUpdate.gender = ['Male', 'Female'].includes(cleanGender) ? cleanGender : null;
+      const cleanGender = String(gender || '').trim().toLowerCase();
+      sanitizedUpdate.gender = cleanGender === 'male' ? 'Male' : (cleanGender === 'female' ? 'Female' : null);
     }
 
     if (maritalStatus !== undefined) {
@@ -424,6 +450,19 @@ const updateProfile = async (req, res) => {
       sanitizedUpdate.profile_image = profileImagePath;
     }
 
+    const appMeta = (application?.metadata && typeof application.metadata === 'object') ? application.metadata : {};
+    const updatedAppMeta = {
+      ...appMeta,
+      ...(facilityAddress !== undefined ? { facility_address: String(facilityAddress || '').trim() } : {}),
+      ...(nin !== undefined ? { nin: String(nin || '').trim() } : {}),
+      ...(bvn !== undefined ? { bvn: String(bvn || '').trim() } : {}),
+      ...(schoolLga !== undefined ? { school_lga: String(schoolLga || '').trim() } : {}),
+      ...(supportingDocPath ? { supporting_document_url: supportingDocPath } : {}),
+      profile_completed: true,
+      profile_completed_at: new Date().toISOString()
+    };
+    sanitizedUpdate.metadata = updatedAppMeta;
+
     if (application) {
       await application.update(sanitizedUpdate);
     }
@@ -436,7 +475,11 @@ const updateProfile = async (req, res) => {
         name: sanitizedUpdate.name || currentMeta.name || application?.name,
         email: sanitizedUpdate.email || currentMeta.email || application?.email,
         phone: sanitizedUpdate.phone || currentMeta.phone || application?.phone,
-        profile_image: profileImagePath || currentMeta.profile_image || application?.profile_image
+        profile_image: profileImagePath || currentMeta.profile_image || application?.profile_image,
+        ...(nin !== undefined ? { nin: String(nin || '').trim() } : {}),
+        ...(bvn !== undefined ? { bvn: String(bvn || '').trim() } : {}),
+        ...(supportingDocPath ? { supporting_document_url: supportingDocPath } : {}),
+        profile_completed: true
       }
     });
 
@@ -635,6 +678,40 @@ const logSessionEvent = async (req, res) => {
   }
 };
 
+const acceptBylaw = async (req, res) => {
+  try {
+    const user = await User.findByPk(req.user.id);
+    if (!user) {
+      return res.status(404).json({ success: false, message: 'User not found' });
+    }
+
+    const acceptedAt = new Date().toISOString();
+    const userMeta = (user.metadata && typeof user.metadata === 'object') ? { ...user.metadata } : {};
+    userMeta.bylaw_accepted = true;
+    userMeta.bylaw_accepted_at = acceptedAt;
+    await user.update({ metadata: userMeta });
+
+    if (user.membership_application_id) {
+      const app = await MembershipApplication.findByPk(user.membership_application_id);
+      if (app) {
+        const appMeta = (app.metadata && typeof app.metadata === 'object') ? { ...app.metadata } : {};
+        appMeta.bylaw_accepted = true;
+        appMeta.bylaw_accepted_at = acceptedAt;
+        await app.update({ metadata: appMeta });
+      }
+    }
+
+    res.json({
+      success: true,
+      message: 'Bye-law accepted successfully',
+      data: { bylaw_accepted: true, bylaw_accepted_at: acceptedAt }
+    });
+  } catch (error) {
+    console.error('Accept bylaw error:', error);
+    res.status(500).json({ success: false, message: 'Failed to record bye-law acceptance' });
+  }
+};
+
 module.exports = {
   login,
   getProfile,
@@ -642,5 +719,6 @@ module.exports = {
   changePassword,
   logout,
   getCsrfToken,
-  logSessionEvent
+  logSessionEvent,
+  acceptBylaw
 };

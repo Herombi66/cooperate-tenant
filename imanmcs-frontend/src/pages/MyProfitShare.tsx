@@ -5,14 +5,22 @@ import {
 } from 'lucide-react';
 import { NairaSign } from '../components/Common/NairaSign';
 import { useAuth } from '../contexts/AuthContext';
+import { useTenant } from '../contexts/TenantContext';
 import { ProfitShareService } from '../services/profitShareService';
 import toast from 'react-hot-toast';
 
 export const MyProfitShare: React.FC = () => {
   const { user } = useAuth();
-  const [selectedYear, setSelectedYear] = useState('2025'); // Default to current year
+  const { tenant } = useTenant();
+  const isNappsBylawProfit = Boolean(
+    tenant?.settings?.enforce_bylaw_dividend_eligibility ||
+    tenant?.settings?.non_interest_school_scheme ||
+    tenant?.id === 'napps-mcs'
+  );
+  const [selectedYear, setSelectedYear] = useState(String(new Date().getFullYear()));
   const [viewMode, setViewMode] = useState<'table' | 'chart'>('table');
   const [profitShares, setProfitShares] = useState<any[]>([]);
+  const [eligibility, setEligibility] = useState<{ eligible: boolean; joinDate?: string | null; reason?: string | null } | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -37,6 +45,9 @@ export const MyProfitShare: React.FC = () => {
       // Use dedicated member API endpoint instead of admin endpoint
       const data = await ProfitShareService.getMyProfitShares();
       setProfitShares(data.profitShares || []);
+      if (data.eligibility !== undefined) {
+        setEligibility(data.eligibility);
+      }
     } catch (err: any) {
       console.error('Failed to fetch profit shares:', err);
       setError(err.message || 'Failed to load profit shares');
@@ -112,6 +123,37 @@ export const MyProfitShare: React.FC = () => {
         <h1 className="text-2xl font-bold text-gray-900">My Profit Share</h1>
         <p className="text-gray-600">View your actual investment returns and profit distributions</p>
       </div>
+
+      {isNappsBylawProfit && (
+        <div className="mb-6 rounded-xl border border-emerald-200 bg-emerald-50/70 p-5">
+          <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3">
+            <div>
+              <h2 className="text-sm font-semibold text-emerald-900">
+                Article 38 — Audited Surplus &amp; Dividend Distribution Rules
+              </h2>
+              <p className="text-xs text-emerald-800 mt-1">
+                Financial Year: <strong>1 Jan – 31 Dec</strong> (Art. 38.1). Dividends are declared annually from audited distributable surplus after statutory reserves, cooperative education, bad-debt provisions, and operating expenses (Art. 38.4, 38.6–38.7), with 0% conventional interest (Art. 22.3).
+              </p>
+              {eligibility?.reason && (
+                <p className="text-xs text-emerald-900 mt-1.5 font-medium">
+                  {eligibility.reason}
+                </p>
+              )}
+            </div>
+            {eligibility && (
+              <span
+                className={`inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold whitespace-nowrap ${
+                  eligibility.eligible
+                    ? 'bg-emerald-100 text-emerald-800'
+                    : 'bg-amber-100 text-amber-800'
+                }`}
+              >
+                {eligibility.eligible ? 'Eligible for Annual Dividend' : 'Ineligible (Late-Year Joiner)'}
+              </span>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Summary Cards */}
       <div className="grid grid-cols-1 md:grid-cols-4 gap-6 mb-6">

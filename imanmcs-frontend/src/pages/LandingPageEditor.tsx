@@ -6,6 +6,7 @@ import {
 } from 'lucide-react';
 import axios from 'axios';
 import toast from 'react-hot-toast';
+import { API_URL } from '../config';
 
 interface LandingPageConfig {
   heroTopChip: string;
@@ -141,7 +142,6 @@ export const LandingPageEditor: React.FC = () => {
     try {
       setIsCodeLoading(true);
       const token = localStorage.getItem('platformToken');
-      const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
       const res = await axios.get(`${API_URL}/platform/tenants/${tenantId}/landing-page-code`, {
         headers: { Authorization: `Bearer ${token}` }
       });
@@ -159,7 +159,6 @@ export const LandingPageEditor: React.FC = () => {
     try {
       setIsCodeSaving(true);
       const token = localStorage.getItem('platformToken');
-      const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
       await axios.put(`${API_URL}/platform/tenants/${tenantId}/landing-page-code`, { code: codeContent }, {
         headers: { Authorization: `Bearer ${token}` }
       });
@@ -178,7 +177,6 @@ export const LandingPageEditor: React.FC = () => {
     try {
       setIsRegenerating(true);
       const token = localStorage.getItem('platformToken');
-      const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
       const res = await axios.post(`${API_URL}/platform/tenants/${tenantId}/regenerate-landing-page`, {}, {
         headers: { Authorization: `Bearer ${token}` }
       });
@@ -201,8 +199,7 @@ export const LandingPageEditor: React.FC = () => {
           navigate('/platform/login');
           return;
         }
-        const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
-        const response = await axios.get(`${API_URL}/platform/tenants`, {
+          const response = await axios.get(`${API_URL}/platform/tenants`, {
           headers: { Authorization: `Bearer ${token}` }
         });
         if (response.data.success) {
@@ -283,7 +280,6 @@ export const LandingPageEditor: React.FC = () => {
     setIsSaving(true);
     try {
       const token = localStorage.getItem('platformToken');
-      const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
       await axios.put(`${API_URL}/platform/tenants/${tenantId}`, {
         theme: {
           primaryColor,

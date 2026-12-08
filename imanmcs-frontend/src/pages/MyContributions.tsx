@@ -1,15 +1,19 @@
 import React, { useState, useEffect } from 'react';
 import {
   Calendar, TrendingUp, Download, Filter,
-  CheckCircle, Clock, Target, PiggyBank, BarChart3, Upload, X, FileText
+  CheckCircle, Clock, Target, PiggyBank, BarChart3, Upload, X, FileText, Landmark, ExternalLink
 } from 'lucide-react';
 import { NairaSign } from '../components/Common/NairaSign';
 import { useAuth } from '../contexts/AuthContext';
+import { useTenant } from '../contexts/TenantContext';
+import { API_URL } from '../config';
 import api from '../services/api';
 import toast from 'react-hot-toast';
 
 interface Contribution {
   id: string;
+  month: number;
+  year: number;
   period: string;
   savings: number;
   investment: number;
@@ -18,7 +22,9 @@ interface Contribution {
   adminFee: number;
   total: number;
   date: string;
-  status: 'confirmed' | 'pending' | 'processing';
+  status: 'confirmed' | 'pending' | 'processing' | 'rejected';
+  receiptUrl?: string | null;
+  rejectionReason?: string | null;
 }
 
 interface ContributionIncreaseRequest {
@@ -47,6 +53,11 @@ interface CommitmentInfo {
 
 export const MyContributions: React.FC = () => {
   const { user } = useAuth();
+  const { tenant } = useTenant();
+  const contributionMode = tenant?.settings?.contribution_mode || 'deduct_at_source';
+  const allowSelfUpload = contributionMode === 'member_self_upload' || contributionMode === 'both';
+  const bankNotice = tenant?.settings?.bank_account_notice;
+
   const [selectedPeriod, setSelectedPeriod] = useState('all');
   const [viewMode, setViewMode] = useState<'table' | 'chart'>('table');
   const [contributions, setContributions] = useState<Contribution[]>([]);
@@ -59,6 +70,18 @@ export const MyContributions: React.FC = () => {
   const [memberNote, setMemberNote] = useState('');
   const [supportingDoc, setSupportingDoc] = useState<File | null>(null);
   const [submittingIncrease, setSubmittingIncrease] = useState(false);
+
+  // Member Self-Upload Monthly Savings Modal state
+  const now = new Date();
+  const [showUploadModal, setShowUploadModal] = useState(false);
+  const [uploadMonth, setUploadMonth] = useState<number>(now.getMonth() + 1);
+  const [uploadYear, setUploadYear] = useState<number>(now.getFullYear());
+  const [uploadSavings, setUploadSavings] = useState<string>('');
+  const [uploadInvestment, setUploadInvestment] = useState<string>('0');
+  const [uploadTargetSaving, setUploadTargetSaving] = useState<string>('0');
+  const [uploadNotes, setUploadNotes] = useState<string>('');
+  const [uploadReceipt, setUploadReceipt] = useState<File | null>(null);
+  const [submittingUpload, setSubmittingUpload] = useState(false);
 
   useEffect(() => {
     fetchMyContributions();
@@ -145,6 +168,8 @@ export const MyContributions: React.FC = () => {
       // Transform the backend data to match our interface
       const contribData = response.data.contributions.map((contrib: any) => ({
         id: contrib.id.toString(),
+        month: Number(contrib.month),
+        year: Number(contrib.year),
         period: `${contrib.month}/${contrib.year}`,
         savings: parseFloat(contrib.savings) || 0,
         investment: parseFloat(contrib.investment) || 0,
@@ -153,7 +178,9 @@ export const MyContributions: React.FC = () => {
         adminFee: 1000,
         total: parseFloat(contrib.total_amount) || 0,
         date: new Date(contrib.contribution_date).toLocaleDateString('en-US'),
-        status: contrib.status === 'approved' ? 'confirmed' : contrib.status
+        status: contrib.status === 'approved' ? 'confirmed' : contrib.status,
+        receiptUrl: contrib.metadata?.receipt_url || null,
+        rejectionReason: contrib.metadata?.rejection_reason || null
       }));
 
       setContributions(contribData);
@@ -164,6 +191,69 @@ export const MyContributions: React.FC = () => {
       setContributions([]);
     } finally {
       setLoading(false);
+    }
+  };
+
+  const existingForSelectedPeriod = contributions.find(
+    (c) => c.month === uploadMonth && c.year === uploadYear
+  );
+
+  useEffect(() => {
+    if (!showUploadModal) return;
+    if (existingForSelectedPeriod) {
+      setUploadSavings(String(existingForSelectedPeriod.savings || 0));
+      setUploadInvestment(String(existingForSelectedPeriod.investment || 0));
+      setUploadTargetSaving(String(existingForSelectedPeriod.targetSaving || 0));
+    } else {
+      setUploadSavings(String(commitment?.current_amount || ''));
+      setUploadInvestment('0');
+      setUploadTargetSaving('0');
+    }
+    setUploadReceipt(null);
+  }, [showUploadModal, uploadMonth, uploadYear]);
+
+  const handleMemberUpload = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const sav = parseFloat(uploadSavings) || 0;
+    const inv = parseFloat(uploadInvestment) || 0;
+    const tgt = parseFloat(uploadTargetSaving) || 0;
+    if (sav + inv + tgt <= 0) {
+      toast.error('Total amount must be greater than 0');
+      return;
+    }
+    if (!uploadReceipt && !existingForSelectedPeriod?.receiptUrl) {
+      toast.error('Please attach your payment receipt');
+      return;
+    }
+    try {
+      setSubmittingUpload(true);
+      const fd = new FormData();
+      fd.append('month', String(uploadMonth));
+      fd.append('year', String(uploadYear));
+      fd.append('savings', String(sav));
+      fd.append('investment', String(inv));
+      fd.append('target_saving', String(tgt));
+      fd.append('payment_method', 'bank_transfer');
+      if (uploadNotes.trim()) fd.append('notes', uploadNotes.trim());
+      if (uploadReceipt) fd.append('receipt', uploadReceipt);
+
+      const res = await api.post('/contributions/member-upload', fd, {
+        headers: { 'Content-Type': 'multipart/form-data' }
+      });
+
+      if (res.data?.success) {
+        toast.success(res.data.message || 'Monthly contribution uploaded!');
+        setShowUploadModal(false);
+        setUploadNotes('');
+        setUploadReceipt(null);
+        fetchMyContributions();
+      } else {
+        toast.error(res.data?.message || 'Upload failed');
+      }
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || 'Failed to upload contribution');
+    } finally {
+      setSubmittingUpload(false);
     }
   };
 
@@ -181,6 +271,7 @@ export const MyContributions: React.FC = () => {
     switch (status) {
       case 'confirmed': return 'bg-green-100 text-green-800';
       case 'pending': return 'bg-yellow-100 text-yellow-800';
+      case 'rejected': return 'bg-red-100 text-red-800';
       case 'processing': return 'bg-primary-100 text-primary-800';
       default: return 'bg-gray-100 text-gray-800';
     }
@@ -225,9 +316,20 @@ export const MyContributions: React.FC = () => {
   return (
     <div className="p-6">
       {/* Header */}
-      <div className="mb-6">
-        <h1 className="text-2xl font-bold text-gray-900">My Contributions</h1>
-        <p className="text-gray-600">Track your savings, investment, and target saving contributions</p>
+      <div className="mb-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-bold text-gray-900">My Contributions</h1>
+          <p className="text-gray-600">Track your savings, investment, and target saving contributions</p>
+        </div>
+        {allowSelfUpload && (
+          <button
+            onClick={() => setShowUploadModal(true)}
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-semibold text-sm shadow-sm transition-colors"
+          >
+            <Upload className="w-4 h-4" />
+            Upload / Update Monthly Savings
+          </button>
+        )}
       </div>
 
       {/* Summary Cards */}
@@ -273,7 +375,9 @@ export const MyContributions: React.FC = () => {
         </div>
       </div>
 
-      <div className="bg-white p-6 rounded-lg shadow mb-6">
+      {contributionMode !== 'member_self_upload' && (
+        <>
+          <div className="bg-white p-6 rounded-lg shadow mb-6">
         <div className="flex flex-col md:flex-row md:items-start md:justify-between gap-4">
           <div>
             <h2 className="text-lg font-semibold text-gray-900">Contribution Commitment</h2>
@@ -403,6 +507,8 @@ export const MyContributions: React.FC = () => {
           </table>
         </div>
       </div>
+        </>
+      )}
 
       {/* Controls */}
       <div className="bg-white p-6 rounded-lg shadow mb-6">
@@ -498,10 +604,39 @@ export const MyContributions: React.FC = () => {
                       <div className="text-sm text-gray-900">{contribution.date}</div>
                     </td>
                     <td className="px-6 py-4 whitespace-nowrap">
-                      <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${getStatusColor(contribution.status)}`}>
-                        {getStatusIcon(contribution.status)}
-                        <span className="ml-1 capitalize">{contribution.status}</span>
-                      </span>
+                      <div className="flex flex-col gap-1">
+                        <span className={`inline-flex items-center w-fit px-2.5 py-0.5 rounded-full text-xs font-medium ${getStatusColor(contribution.status)}`}>
+                          {getStatusIcon(contribution.status)}
+                          <span className="ml-1 capitalize">{contribution.status}</span>
+                        </span>
+                        {contribution.receiptUrl && (
+                          <a
+                            href={`${API_URL}${contribution.receiptUrl}`}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1 text-xs text-primary-600 hover:underline"
+                          >
+                            <ExternalLink className="w-3 h-3" />
+                            View Receipt
+                          </a>
+                        )}
+                        {contribution.rejectionReason && (
+                          <span className="text-[11px] text-red-600">{contribution.rejectionReason}</span>
+                        )}
+                        {allowSelfUpload && (contribution.status === 'pending' || contribution.status === 'rejected') && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setUploadMonth(contribution.month);
+                              setUploadYear(contribution.year);
+                              setShowUploadModal(true);
+                            }}
+                            className="text-left text-xs font-semibold text-emerald-700 hover:underline"
+                          >
+                            Update / Re-upload
+                          </button>
+                        )}
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -670,6 +805,164 @@ export const MyContributions: React.FC = () => {
           </div>
         </div>
       ) : null}
+
+      {showUploadModal && (
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
+          <div className="bg-white rounded-2xl max-w-lg w-full max-h-[90vh] overflow-y-auto shadow-2xl">
+            <div className="p-6 border-b border-gray-200 flex items-center justify-between">
+              <div>
+                <h2 className="text-lg font-bold text-gray-900">
+                  {existingForSelectedPeriod && existingForSelectedPeriod.status !== 'confirmed'
+                    ? 'Update Monthly Savings & Receipt'
+                    : 'Upload Monthly Savings & Receipt'}
+                </h2>
+                <p className="text-xs text-gray-500">
+                  Select a month & year, enter your amount, and attach your bank transfer receipt.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowUploadModal(false)}
+                className="text-gray-400 hover:text-gray-600"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleMemberUpload} className="p-6 space-y-4">
+              {bankNotice?.enabled && bankNotice?.account_number && (
+                <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 flex items-start gap-3">
+                  <Landmark className="w-5 h-5 text-emerald-700 mt-0.5 shrink-0" />
+                  <div className="text-xs text-emerald-900">
+                    <div className="font-bold uppercase">{bankNotice.bank_name} — {bankNotice.account_number}</div>
+                    {bankNotice.account_name && <div>Account Name: {bankNotice.account_name}</div>}
+                  </div>
+                </div>
+              )}
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-gray-700 mb-1">Month</label>
+                  <select
+                    value={uploadMonth}
+                    onChange={(e) => setUploadMonth(Number(e.target.value))}
+                    className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm"
+                  >
+                    {[
+                      'January', 'February', 'March', 'April', 'May', 'June',
+                      'July', 'August', 'September', 'October', 'November', 'December'
+                    ].map((mName, idx) => (
+                      <option key={idx + 1} value={idx + 1}>{mName}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-gray-700 mb-1">Year</label>
+                  <select
+                    value={uploadYear}
+                    onChange={(e) => setUploadYear(Number(e.target.value))}
+                    className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm"
+                  >
+                    {[now.getFullYear() - 1, now.getFullYear(), now.getFullYear() + 1].map((yr) => (
+                      <option key={yr} value={yr}>{yr}</option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              {existingForSelectedPeriod && existingForSelectedPeriod.status === 'confirmed' && (
+                <div className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-800 font-medium">
+                  This month ({uploadMonth}/{uploadYear}) is already approved and cannot be modified.
+                </div>
+              )}
+
+              {existingForSelectedPeriod && existingForSelectedPeriod.status !== 'confirmed' && (
+                <div className="p-3 rounded-lg bg-blue-50 border border-blue-200 text-xs text-blue-800 font-medium">
+                  Found an existing <strong>{existingForSelectedPeriod.status}</strong> submission for {uploadMonth}/{uploadYear}. Submitting will update it.
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-gray-700 mb-1">Savings (₦) *</label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    required
+                    value={uploadSavings}
+                    onChange={(e) => setUploadSavings(e.target.value)}
+                    className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm"
+                    placeholder="5000"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-gray-700 mb-1">Investment (₦)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={uploadInvestment}
+                    onChange={(e) => setUploadInvestment(e.target.value)}
+                    className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-gray-700 mb-1">Target Saving (₦)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={uploadTargetSaving}
+                    onChange={(e) => setUploadTargetSaving(e.target.value)}
+                    className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-gray-700 mb-1">
+                  Payment Receipt (Image or PDF) {existingForSelectedPeriod?.receiptUrl ? '(optional to keep current)' : '*'}
+                </label>
+                <input
+                  type="file"
+                  accept="image/*,.pdf"
+                  onChange={(e) => setUploadReceipt(e.target.files?.[0] || null)}
+                  className="w-full text-sm text-gray-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:bg-emerald-50 file:text-emerald-700 file:font-semibold"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-gray-700 mb-1">Notes / Transfer Reference</label>
+                <input
+                  type="text"
+                  value={uploadNotes}
+                  onChange={(e) => setUploadNotes(e.target.value)}
+                  placeholder="e.g., Zenith Bank transfer ref..."
+                  className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm"
+                />
+              </div>
+
+              <div className="pt-3 border-t border-gray-200 flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowUploadModal(false)}
+                  className="px-4 py-2 rounded-lg border border-gray-300 text-sm hover:bg-gray-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={submittingUpload || existingForSelectedPeriod?.status === 'confirmed'}
+                  className="px-4 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 disabled:bg-gray-400 text-white text-sm font-semibold"
+                >
+                  {submittingUpload ? 'Uploading...' : existingForSelectedPeriod ? 'Update Submission' : 'Submit Savings'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

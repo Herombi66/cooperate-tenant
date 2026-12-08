@@ -3,6 +3,7 @@ import { FileText, Download, ExternalLink, Calendar, HardDrive, User, RefreshCw,
 import { useAuth } from '../contexts/AuthContext';
 import { useTenant } from '../contexts/TenantContext';
 import { settingsService, BylawInfo } from '../services/settingsService';
+import api from '../services/api';
 import toast from 'react-hot-toast';
 import { NavLink } from 'react-router-dom';
 
@@ -10,6 +11,7 @@ export const BylawsPage: React.FC = () => {
   const { user } = useAuth();
   const { tenant } = useTenant();
   const [bylaw, setBylaw] = useState<BylawInfo | null>(null);
+  const [blobPdfUrl, setBlobPdfUrl] = useState<string | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [downloading, setDownloading] = useState<boolean>(false);
   const [uploading, setUploading] = useState<boolean>(false);
@@ -28,8 +30,23 @@ export const BylawsPage: React.FC = () => {
       const res = await settingsService.getBylaw();
       if (res.success && res.bylaw) {
         setBylaw(res.bylaw);
+        try {
+          const pdfRes = await api.get('/settings/bylaw/download', { responseType: 'blob' });
+          const blob = new Blob([pdfRes.data], { type: 'application/pdf' });
+          const objUrl = window.URL.createObjectURL(blob);
+          setBlobPdfUrl((prev) => {
+            if (prev) window.URL.revokeObjectURL(prev);
+            return objUrl;
+          });
+        } catch (pdfErr) {
+          console.error('Failed to preload bylaw PDF blob:', pdfErr);
+        }
       } else {
         setBylaw(null);
+        setBlobPdfUrl((prev) => {
+          if (prev) window.URL.revokeObjectURL(prev);
+          return null;
+        });
       }
     } catch (err: any) {
       console.error('Failed to load bylaws:', err);
@@ -41,6 +58,12 @@ export const BylawsPage: React.FC = () => {
 
   useEffect(() => {
     fetchBylaw();
+    return () => {
+      setBlobPdfUrl((prev) => {
+        if (prev) window.URL.revokeObjectURL(prev);
+        return null;
+      });
+    };
   }, []);
 
   const handleDownload = async () => {
@@ -57,7 +80,7 @@ export const BylawsPage: React.FC = () => {
   };
 
   const handleOpenInNewTab = () => {
-    const url = settingsService.getDownloadBylawUrl();
+    const url = blobPdfUrl || settingsService.getDownloadBylawUrl();
     window.open(url, '_blank', 'noopener,noreferrer');
   };
 
@@ -251,7 +274,7 @@ export const BylawsPage: React.FC = () => {
             </div>
             <div className="w-full h-[750px] bg-neutral-900/5">
               <iframe
-                src={`${settingsService.getDownloadBylawUrl()}#toolbar=1`}
+                src={`${blobPdfUrl || settingsService.getDownloadBylawUrl()}#toolbar=1`}
                 title="Cooperative Bylaws Document Preview"
                 className="w-full h-full border-0"
               />

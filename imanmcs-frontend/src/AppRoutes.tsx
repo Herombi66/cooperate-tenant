@@ -66,10 +66,8 @@ import { BylawsPage } from './pages/BylawsPage';
 
 const ProtectedRoute: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { user, isLoading } = useAuth();
+  const { tenant } = useTenant();
   const location = useLocation();
-
-  // Debug log to ensure location is defined
-  // console.log('ProtectedRoute location:', location);
 
   if (isLoading) {
     return <div className="flex items-center justify-center min-h-screen">Loading...</div>;
@@ -83,6 +81,17 @@ const ProtectedRoute: React.FC<{ children: React.ReactNode }> = ({ children }) =
   // Exclude admin from forced password change
   if (user.isDefaultPassword && location?.pathname !== '/change-password' && user.role !== 'admin') {
     return <Navigate to="/change-password" replace />;
+  }
+
+  // Mandatory Profile Completion Gate (e.g. NAPPS MCS Bye-Law onboarding)
+  if (
+    user.role === 'member' &&
+    tenant?.settings?.require_profile_completion &&
+    user.profileCompleted === false &&
+    location?.pathname !== '/profile' &&
+    location?.pathname !== '/change-password'
+  ) {
+    return <Navigate to="/profile" replace />;
   }
 
   return <>{children}</>;

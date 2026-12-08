@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { Shield, Lock, Mail } from 'lucide-react';
 import toast from 'react-hot-toast';
 import axios from 'axios';
+import { API_URL } from '../config';
 
 export const PlatformLoginPage: React.FC = () => {
   const [email, setEmail] = useState('');
@@ -16,7 +17,6 @@ export const PlatformLoginPage: React.FC = () => {
 
     try {
       // Using axios directly to bypass tenant interceptors
-      const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
       const response = await axios.post(`${API_URL}/platform/auth/login`, {
         email,
         password,

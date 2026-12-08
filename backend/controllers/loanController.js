@@ -72,6 +72,86 @@ const logGuarantorPsnValidationAttempt = async ({
   );
 };
 
+const DEFAULT_APPROVAL_STAGES = [
+  {
+    stage: 1,
+    label: 'Credit & Loans Committee / Treasurer Review',
+    roles: ['treasurer', 'financial_secretary', 'secretary'],
+    user_ids: []
+  },
+  {
+    stage: 2,
+    label: 'Management Committee / Chairman Final Approval',
+    roles: ['chairman', 'president', 'admin', 'super_admin'],
+    user_ids: []
+  }
+];
+
+const buildApprovalChainFromSettings = (tenantSettings = {}) => {
+  const configured = Array.isArray(tenantSettings?.loan_approval_stages) && tenantSettings.loan_approval_stages.length > 0
+    ? tenantSettings.loan_approval_stages
+    : DEFAULT_APPROVAL_STAGES;
+
+  const stages = configured.map((s, idx) => ({
+    stage: Number(s.stage) || idx + 1,
+    label: s.label || `Executive Stage ${idx + 1}`,
+    roles: Array.isArray(s.roles) ? s.roles.map((r) => String(r).toLowerCase().trim().replace(/[\s-]+/g, '_')) : [],
+    user_ids: Array.isArray(s.user_ids) ? s.user_ids.map((id) => Number(id)).filter(Boolean) : [],
+    status: 'pending',
+    actor_id: null,
+    actor_name: null,
+    actor_role: null,
+    acted_at: null,
+    comment: null
+  }));
+
+  return {
+    enabled: true,
+    current_stage: stages[0]?.stage || 1,
+    stages
+  };
+};
+
+const normalizeApprovalChain = (loanData, tenantSettings = {}) => {
+  const existing = loanData?.metadata?.approval_chain;
+  if (existing && Array.isArray(existing.stages) && existing.stages.length > 0) {
+    return existing;
+  }
+  if (tenantSettings?.enable_multi_stage_loan_approval) {
+    const chain = buildApprovalChainFromSettings(tenantSettings);
+    const statusLower = String(loanData?.status || '').toLowerCase();
+    if (['waiting_disbursement', 'approved', 'disbursed', 'active', 'completed'].includes(statusLower)) {
+      chain.stages = chain.stages.map((s) => ({
+        ...s,
+        status: 'approved',
+        acted_at: loanData?.approval_date || loanData?.updated_at || null
+      }));
+      chain.current_stage = chain.stages[chain.stages.length - 1]?.stage || 1;
+    }
+    return chain;
+  }
+  return null;
+};
+
+const isUserAuthorizedForStage = (user, userRoles = [], stage = {}) => {
+  const normalizedRoles = (userRoles || []).map((r) => String(r).toLowerCase().trim().replace(/[\s-]+/g, '_'));
+  const stageUserIds = Array.isArray(stage.user_ids) ? stage.user_ids.map((id) => Number(id)).filter(Boolean) : [];
+  const stageRoles = Array.isArray(stage.roles) ? stage.roles.map((r) => String(r).toLowerCase().trim().replace(/[\s-]+/g, '_')) : [];
+
+  if (stageUserIds.length > 0) {
+    if (stageUserIds.includes(Number(user?.id))) return true;
+    // Allow super_admin override only if stage has no roles/users mismatch? Still allow super_admin
+    if (normalizedRoles.includes('super_admin')) return true;
+    return false;
+  }
+
+  if (stageRoles.length > 0) {
+    return normalizedRoles.some((r) => stageRoles.includes(r));
+  }
+
+  return normalizedRoles.some((r) => ['admin', 'super_admin', 'chairman', 'treasurer'].includes(r));
+};
+
 const getLoans = async (req, res) => {
   console.log('DEBUG: getLoans called with:', req.query);
   try {
@@ -254,6 +334,11 @@ const getLoans = async (req, res) => {
         status: loanData.status || 'pending',
         
         // Guarantor info
+        guarantor_name: Array.isArray(loanData.metadata?.guarantors) && loanData.metadata.guarantors.length > 0
+          ? loanData.metadata.guarantors.map((g) => `${g.name} (${g.psn})`).join(', ')
+          : loanData.guarantor_name,
+        guarantors: Array.isArray(loanData.metadata?.guarantors) ? loanData.metadata.guarantors : [],
+        approval_chain: normalizeApprovalChain(loanData, req.tenantSettings),
         guarantor_status: loanData.guarantor_approved === null
           ? 'pending'
           : (loanData.guarantor_approved ? 'approved' : 'rejected')
@@ -599,14 +684,34 @@ const createLoan = async (req, res) => {
     if (req.user?.tenant_id === 'fmcksmcs' && loanType === 'venture') {
       loanType = 'investment';
     }
-    const { purpose, guarantor_name, guarantor_phone, guarantor_relationship } = body;
+    const { purpose, guarantor_name, guarantor_phone, guarantor_relationship, nin, bvn, financing_scheme, napps_loan_product, financing_structure, project_cost } = body;
     const guarantor_psn = body.guarantor_psn || body.guarantor_ippis || body.guarantor_ippis_number;
+    let rawGuarantorPsns = body.guarantor_psns;
+    if (typeof rawGuarantorPsns === 'string') {
+      try {
+        rawGuarantorPsns = JSON.parse(rawGuarantorPsns);
+      } catch {
+        rawGuarantorPsns = rawGuarantorPsns.split(',').map((s) => s.trim()).filter(Boolean);
+      }
+    }
+    const guarantorPsnList = Array.from(
+      new Set(
+        [
+          ...(Array.isArray(rawGuarantorPsns) ? rawGuarantorPsns : []),
+          ...(guarantor_psn ? [guarantor_psn] : [])
+        ]
+          .map((p) => normalizePsn(p))
+          .filter(Boolean)
+      )
+    );
+    const primaryGuarantorPsn = guarantorPsnList[0] || guarantor_psn || null;
     const memberPsn = body.memberPsn || body.member_psn || body.memberIppis || body.member_ippis;
     let payslip_url = body.payslip_url;
 
     // Track grantor details for post-creation notifications
     let grantorUser = null;
     let grantorMembership = null;
+    const validatedGuarantors = [];
 
     const uploadedFiles = req.files || (req.file ? { payslip: [req.file] } : {});
     const primaryPayslip = uploadedFiles.payslip && uploadedFiles.payslip[0] ? uploadedFiles.payslip[0] : null;
@@ -669,77 +774,114 @@ const createLoan = async (req, res) => {
         has_payslip: !!payslip_url
     });
 
-    const isGuarantorRequired = (req.tenantSettings?.require_guarantors !== false) && loanType !== 'emergency';
-    if (isGuarantorRequired && !guarantor_psn) {
-      return res.status(400).json({ success: false, message: 'A verified guarantor is required for this loan application.' });
+    const cleanNin = nin ? String(nin).trim().replace(/\s+/g, '') : '';
+    const cleanBvn = bvn ? String(bvn).trim().replace(/\s+/g, '') : '';
+    if (req.tenantSettings?.require_nin_or_bvn_for_loan) {
+      const hasValidNin = /^\d{11}$/.test(cleanNin);
+      const hasValidBvn = /^\d{11}$/.test(cleanBvn);
+      if (!hasValidNin && !hasValidBvn) {
+        return res.status(400).json({
+          success: false,
+          message: 'Please provide a valid 11-digit National ID (NIN) or Bank Verification Number (BVN) to apply for a loan.'
+        });
+      }
     }
 
-    // Validate Grantor PSN if provided
-    if (guarantor_psn) {
-        const cleanPsn = normalizePsn(guarantor_psn);
-        
-        // 1. Format Check
-        const psnRegex = /^[A-Za-z0-9_]{3,20}$/;
-        if (!psnRegex.test(cleanPsn)) {
-             await logGuarantorPsnValidationAttempt({
-               req,
-               outcome: 'failed',
-               code: 'INVALID_FORMAT',
-               message: 'Guarantor PSN failed format validation.',
-               psn: cleanPsn,
-               targetUserId
-             });
-             return res.status(400).json({ success: false, message: 'Invalid guarantor PSN format. Must be 3-20 alphanumeric characters.' });
-        }
+    const isGuarantorRequired = (req.tenantSettings?.require_guarantors !== false) && loanType !== 'emergency';
+    const minGuarantorsCount = Math.max(1, Number(req.tenantSettings?.min_guarantors_count) || 1);
+    if (isGuarantorRequired && guarantorPsnList.length < minGuarantorsCount) {
+      return res.status(400).json({
+        success: false,
+        message: minGuarantorsCount > 1
+          ? `At least ${minGuarantorsCount} verified guarantors are required for this loan application.`
+          : 'A verified guarantor is required for this loan application.'
+      });
+    }
 
-        if (targetUserPsn && cleanPsn.toLowerCase() === normalizePsn(targetUserPsn).toLowerCase()) {
-          await logGuarantorPsnValidationAttempt({
-            req,
-            outcome: 'failed',
-            code: 'SELF_GUARANTOR',
-            message: 'Guarantor PSN validation failed: applicant cannot guarantee self.',
-            psn: cleanPsn,
-            targetUserId
-          });
-          return res.status(400).json({ success: false, message: 'You cannot be your own guarantor.' });
-        }
-
-        // 2. Existence Check against active (approved) members (case-insensitive)
-        const grantorApp = await MembershipApplication.findOne({
-          where: buildApprovedMemberPsnWhere(cleanPsn)
-        });
-        
-        if (!grantorApp) {
-             await logGuarantorPsnValidationAttempt({
-               req,
-               outcome: 'failed',
-               code: 'GUARANTOR_PSN_NOT_FOUND',
-               message: 'Guarantor PSN validation failed: PSN not found among active members.',
-               psn: cleanPsn,
-               targetUserId
-             });
-             return res.status(404).json({
-               success: false,
-               message: 'Guarantor PSN does not match any active registered member. Please enter a valid member PSN.'
-             });
-        }
-        
-        grantorMembership = grantorApp;
-        grantorUser = await User.findOne({
-          where: { membership_application_id: grantorApp.id },
-          attributes: ['id', 'membership_application_id']
-        });
-
+    // Validate all provided Guarantor PSNs
+    for (const gPsn of guarantorPsnList) {
+      const cleanPsn = normalizePsn(gPsn);
+      const psnRegex = /^[A-Za-z0-9_-]{3,25}$/;
+      if (!psnRegex.test(cleanPsn)) {
         await logGuarantorPsnValidationAttempt({
           req,
-          outcome: 'success',
-          code: 'OK',
-          message: 'Guarantor PSN validated successfully.',
+          outcome: 'failed',
+          code: 'INVALID_FORMAT',
+          message: 'Guarantor PSN failed format validation.',
           psn: cleanPsn,
-          targetUserId,
-          guarantorMembershipApplicationId: grantorApp.id,
-          guarantorUserId: grantorUser?.id || null
+          targetUserId
         });
+        return res.status(400).json({ success: false, message: `Invalid guarantor ID format (${cleanPsn}).` });
+      }
+
+      if (targetUserPsn && cleanPsn.toLowerCase() === normalizePsn(targetUserPsn).toLowerCase()) {
+        await logGuarantorPsnValidationAttempt({
+          req,
+          outcome: 'failed',
+          code: 'SELF_GUARANTOR',
+          message: 'Guarantor PSN validation failed: applicant cannot guarantee self.',
+          psn: cleanPsn,
+          targetUserId
+        });
+        return res.status(400).json({ success: false, message: 'You cannot be your own guarantor.' });
+      }
+
+      const grantorApp = await MembershipApplication.findOne({
+        where: buildApprovedMemberPsnWhere(cleanPsn)
+      });
+
+      if (!grantorApp) {
+        await logGuarantorPsnValidationAttempt({
+          req,
+          outcome: 'failed',
+          code: 'GUARANTOR_PSN_NOT_FOUND',
+          message: 'Guarantor PSN validation failed: PSN not found among active members.',
+          psn: cleanPsn,
+          targetUserId
+        });
+        return res.status(404).json({
+          success: false,
+          message: `Guarantor (${cleanPsn}) does not match any active registered member.`
+        });
+      }
+
+      const gUser = await User.findOne({
+        where: { membership_application_id: grantorApp.id },
+        attributes: ['id', 'membership_application_id']
+      });
+
+      let gSavings = 0;
+      if (gUser?.id) {
+        gSavings = parseFloat((await Contribution.sum('savings', { where: { user_id: gUser.id, status: 'approved' } })) || 0) || 0;
+      }
+      if (gSavings <= 0) {
+        gSavings = parseFloat(grantorApp.savings) || 0;
+      }
+
+      validatedGuarantors.push({
+        psn: grantorApp.psn,
+        name: grantorApp.name,
+        email: grantorApp.email,
+        userId: gUser?.id || null,
+        membershipApplicationId: grantorApp.id,
+        qualifyingSavings: gSavings
+      });
+
+      if (!grantorMembership) {
+        grantorMembership = grantorApp;
+        grantorUser = gUser;
+      }
+
+      await logGuarantorPsnValidationAttempt({
+        req,
+        outcome: 'success',
+        code: 'OK',
+        message: 'Guarantor PSN validated successfully.',
+        psn: cleanPsn,
+        targetUserId,
+        guarantorMembershipApplicationId: grantorApp.id,
+        guarantorUserId: gUser?.id || null
+      });
     }
 
     if (!req.user || !req.user.id) {
@@ -751,6 +893,19 @@ const createLoan = async (req, res) => {
 
     if (!Number.isFinite(amountNum) || amountNum <= 0 || !Number.isFinite(tenureNum) || tenureNum <= 0) {
       return res.status(400).json({ success: false, message: 'Invalid amount or repayment period' });
+    }
+
+    const combinedGuarantorSavings = validatedGuarantors.reduce((sum, g) => sum + (g.qualifyingSavings || 0), 0);
+    if (isGuarantorRequired && req.tenantSettings?.require_guarantor_savings_coverage) {
+      const coveragePct = Number(req.tenantSettings?.guarantor_savings_coverage_percent) || 100;
+      const requiredCoverage = (amountNum * coveragePct) / 100;
+      const sym = req.tenantSettings?.currency_symbol || '₦';
+      if (combinedGuarantorSavings < requiredCoverage) {
+        return res.status(400).json({
+          success: false,
+          message: `Combined guarantor savings (${sym}${combinedGuarantorSavings.toLocaleString()}) are below the required ${coveragePct}% loan coverage (${sym}${requiredCoverage.toLocaleString()}). Please add guarantors with sufficient savings or reduce the requested amount.`
+        });
+      }
     }
 
     if (tenureNum < 1 && loanType === 'emergency') {
@@ -839,6 +994,26 @@ const createLoan = async (req, res) => {
       }
     }
 
+    // Article 22.12: Guarantor Eligibility Cap when currently guaranteeing another active loan
+    if (ts.enforce_guarantor_half_savings_cap && targetUserPsn) {
+      const guaranteedActiveCount = await Loan.count({
+        where: {
+          guarantor_psn: targetUserPsn,
+          status: { [Op.in]: ['pending', 'waiting_disbursement', 'approved', 'active', 'disbursed', 'awaiting_admin_review'] }
+        }
+      });
+      if (guaranteedActiveCount > 0) {
+        const capPct = Number(ts.guarantor_borrower_savings_cap_percent) || 50;
+        const maxGuarantorBorrowerLoan = (totalSavingsVal * capPct) / 100;
+        if (amountNum > maxGuarantorBorrowerLoan) {
+          return res.status(400).json({
+            success: false,
+            message: `Under Bye-Law Article 22.12, because you are currently guaranteeing another member's active loan, your own financing eligibility is capped at ${capPct}% of your qualifying savings (${sym}${maxGuarantorBorrowerLoan.toLocaleString()}).`
+          });
+        }
+      }
+    }
+
     // Check for active loans against configured max_active_loans_per_member
     const maxActiveLoans = ts.max_active_loans_per_member ?? 2;
     const activeStatuses = ['pending', 'waiting_disbursement', 'approved', 'active', 'disbursed', 'defaulted', 'awaiting_admin_review'];
@@ -911,20 +1086,35 @@ const createLoan = async (req, res) => {
       };
     } catch (e) {}
 
+    const isNonInterestScheme = Boolean(ts.non_interest_school_scheme) || financing_scheme === 'non_interest_school_project';
+
     const newLoan = await Loan.create({
       user_id: targetUserId,
       amount_requested: amountNum,
       repayment_period_months: tenureNum,
       loan_type: loanType || 'cash',
-      interest_rate: loanType === 'venture' ? 5 : 0,
+      interest_rate: isNonInterestScheme ? 0 : (loanType === 'venture' ? 5 : 0),
       purpose,
-      guarantor_name,
+      guarantor_name: validatedGuarantors.length > 0
+        ? validatedGuarantors.map((g) => `${g.name} (${g.psn})`).join(', ')
+        : (guarantor_name || null),
       guarantor_phone,
       guarantor_relationship,
-      guarantor_psn,
+      guarantor_psn: primaryGuarantorPsn,
       payslip_url,
       status: 'pending',
-      application_date: new Date()
+      application_date: new Date(),
+      metadata: {
+        ...(cleanNin ? { nin: cleanNin } : {}),
+        ...(cleanBvn ? { bvn: cleanBvn } : {}),
+        ...(financing_scheme ? { financing_scheme } : {}),
+        ...(napps_loan_product ? { napps_loan_product } : {}),
+        ...(financing_structure ? { financing_structure } : {}),
+        ...(project_cost ? { project_cost: Number(project_cost) || project_cost } : {}),
+        guarantors: validatedGuarantors,
+        combined_guarantor_savings: combinedGuarantorSavings,
+        ...(ts.enable_multi_stage_loan_approval ? { approval_chain: buildApprovalChainFromSettings(ts) } : {})
+      }
     });
 
     try {
@@ -1004,41 +1194,44 @@ const createLoan = async (req, res) => {
         );
     }
 
-    // Notify grantor if loan lists a grantor PSN
-    if (grantorUser) {
+    // Notify ALL guarantors (in-app Notification + email)
+    for (const g of validatedGuarantors) {
+      if (g.userId) {
         try {
-            await Notification.create({
-                user_id: grantorUser.id,
-                type: 'guarantor_request',
-                title: 'New Loan Guarantee Request',
-                message: 'A member has listed you as grantor for a new loan application. Please review and respond.',
-                data: {
-                    loan_id: newLoan.id,
-                    borrower_user_id: targetUserId
-                }
-            });
-        } catch (notifError) {
-            console.error('Failed to create guarantor notification:', notifError);
-        }
-
-        // Optional email alert to grantor (if email templates are configured)
-        try {
-            if (emailService.sendGuarantorNotificationEmail && grantorMembership) {
-                await emailService.sendGuarantorNotificationEmail(
-                    {
-                        name: grantorMembership.name,
-                        email: grantorMembership.email,
-                        psn: grantorMembership.psn
-                    },
-                    {
-                        loanId: newLoan.id,
-                        loanAmount: amount
-                    }
-                );
+          await Notification.create({
+            user_id: g.userId,
+            tenant_id: req.user?.tenant_id || newLoan.tenant_id,
+            type: 'guarantor_request',
+            title: 'New Loan Guarantee Request',
+            message: `A member has listed you as guarantor for a ₦${amountNum.toLocaleString()} loan application. Please review and respond.`,
+            data: {
+              loan_id: newLoan.id,
+              borrower_user_id: targetUserId,
+              guarantor_psn: g.psn
             }
-        } catch (emailError) {
-            console.error('Failed to send guarantor notification email:', emailError);
+          });
+        } catch (notifError) {
+          console.error(`Failed to create guarantor notification for ${g.psn}:`, notifError);
         }
+      }
+
+      try {
+        if (emailService.sendGuarantorNotificationEmail && g.email) {
+          await emailService.sendGuarantorNotificationEmail(
+            {
+              name: g.name,
+              email: g.email,
+              psn: g.psn
+            },
+            {
+              loanId: newLoan.id,
+              loanAmount: amountNum
+            }
+          );
+        }
+      } catch (emailError) {
+        console.error(`Failed to send guarantor notification email to ${g.psn}:`, emailError);
+      }
     }
     
     res.json({ success: true, message: 'Loan application submitted', loan: newLoan, risk_assessment: riskAssessment });
@@ -1509,17 +1702,45 @@ const respondToGuaranteeRequest = async (req, res) => {
             return res.status(404).json({ success: false, message: 'Loan not found' });
         }
         
-        // Verify user is the guarantor (security check)
+        // Verify user is a guarantor (check primary guarantor_psn OR metadata.guarantors)
         const user = await User.findByPk(req.user.id, { include: [{ model: MembershipApplication, as: 'membershipApplication' }] });
-        if (user && user.membershipApplication && loan.guarantor_psn !== user.membershipApplication.psn) {
-             console.warn(`⛔ User ${req.user.id} (PSN ${user.membershipApplication.psn}) tried to respond to guarantee for Loan ${id} (Guarantor PSN ${loan.guarantor_psn})`);
-             return res.status(403).json({ success: false, message: 'Unauthorized: You are not the guarantor' });
+        const userPsn = String(user?.membershipApplication?.psn || '').trim().toLowerCase();
+        const meta = (loan.metadata && typeof loan.metadata === 'object') ? { ...loan.metadata } : {};
+        const metaGuarantors = Array.isArray(meta.guarantors) ? meta.guarantors.map((g) => ({ ...g })) : [];
+        const isPrimary = userPsn && String(loan.guarantor_psn || '').trim().toLowerCase() === userPsn;
+        const metaIdx = metaGuarantors.findIndex(
+            (g) => (userPsn && String(g.psn || '').trim().toLowerCase() === userPsn) || Number(g.userId) === Number(req.user.id)
+        );
+
+        if (!isPrimary && metaIdx === -1) {
+            console.warn(`⛔ User ${req.user.id} (PSN ${userPsn}) tried to respond to guarantee for Loan ${id} (Guarantor PSN ${loan.guarantor_psn})`);
+            return res.status(403).json({ success: false, message: 'Unauthorized: You are not a guarantor for this loan' });
+        }
+
+        const isApproved = status === 'approved';
+        const nowDate = new Date();
+        let overallApproved = isApproved;
+
+        if (metaGuarantors.length > 0 && metaIdx !== -1) {
+            metaGuarantors[metaIdx].approved = isApproved;
+            metaGuarantors[metaIdx].response_date = nowDate.toISOString();
+            metaGuarantors[metaIdx].response_notes = req.body.notes || '';
+            meta.guarantors = metaGuarantors;
+
+            if (metaGuarantors.some((g) => g.approved === false)) {
+                overallApproved = false;
+            } else if (metaGuarantors.every((g) => g.approved === true)) {
+                overallApproved = true;
+            } else {
+                overallApproved = null;
+            }
         }
 
         await loan.update({ 
-            guarantor_approved: status === 'approved',
-            guarantor_response_date: new Date(),
-            guarantor_response_notes: req.body.notes || ''
+            guarantor_approved: overallApproved,
+            guarantor_response_date: nowDate,
+            guarantor_response_notes: req.body.notes || '',
+            metadata: meta
         });
         
         console.log(`✅ Guarantee response recorded for Loan ${id}`);
@@ -1538,13 +1759,11 @@ const getGuaranteeRequests = async (req, res) => {
             return res.json({ success: true, requests: [], guarantee_requests: [] });
         }
         
-        const psn = user.membershipApplication.psn;
+        const psn = String(user.membershipApplication.psn || '').trim();
+        const psnLower = psn.toLowerCase();
         console.log(`🔍 Checking guarantee requests for PSN: ${psn}`);
         
-        const requests = await Loan.findAll({ 
-            where: { 
-                guarantor_psn: psn
-            },
+        const allLoans = await Loan.findAll({ 
             order: [['application_date', 'DESC'], ['id', 'DESC']],
             include: [
                 {
@@ -1554,6 +1773,31 @@ const getGuaranteeRequests = async (req, res) => {
                 }
             ]
         });
+
+        const requests = allLoans
+            .filter((loan) => {
+                if (String(loan.guarantor_psn || '').trim().toLowerCase() === psnLower) return true;
+                const guarantors = loan.metadata?.guarantors;
+                if (Array.isArray(guarantors)) {
+                    return guarantors.some(
+                        (g) => String(g.psn || '').trim().toLowerCase() === psnLower || Number(g.userId) === Number(req.user.id)
+                    );
+                }
+                return false;
+            })
+            .map((loan) => {
+                const plain = loan.toJSON();
+                const guarantors = Array.isArray(plain.metadata?.guarantors) ? plain.metadata.guarantors : [];
+                const myEntry = guarantors.find(
+                    (g) => String(g.psn || '').trim().toLowerCase() === psnLower || Number(g.userId) === Number(req.user.id)
+                );
+                if (myEntry && myEntry.approved !== undefined) {
+                    plain.guarantor_approved = myEntry.approved;
+                    plain.guarantor_response_date = myEntry.response_date || plain.guarantor_response_date;
+                    plain.guarantor_response_notes = myEntry.response_notes ?? plain.guarantor_response_notes;
+                }
+                return plain;
+            });
         
         console.log(`✅ Found ${requests.length} guarantee requests for PSN ${psn}`);
         res.json({ success: true, requests, guarantee_requests: requests });
@@ -2232,7 +2476,7 @@ const validateGrantor = async (req, res) => {
 
     // 1. Format Validation (Alphanumeric, e.g., 3-20 chars)
     // Pattern: ^[A-Za-z0-9_]{3,20}$
-    const psnRegex = /^[A-Za-z0-9_]{3,20}$/;
+    const psnRegex = /^[A-Za-z0-9_-]{3,25}$/;
     if (!psnRegex.test(psn)) {
       await logGuarantorPsnValidationAttempt({
         req,
@@ -2244,9 +2488,9 @@ const validateGrantor = async (req, res) => {
       });
       return res.status(400).json({ 
         success: false, 
-        message: 'Invalid identification format. Must be 3-20 alphanumeric characters.', 
+        message: 'Invalid identification format. Must be 3-25 alphanumeric characters.', 
         code: 'INVALID_FORMAT',
-        expected_pattern: '^[A-Za-z0-9_]{3,20}$'
+        expected_pattern: '^[A-Za-z0-9_-]{3,25}$'
       });
     }
 
@@ -2299,6 +2543,14 @@ const validateGrantor = async (req, res) => {
       guarantorUserId: grantorUser?.id || null
     });
 
+    let grantorSavings = 0;
+    if (grantorUser?.id) {
+      grantorSavings = parseFloat((await Contribution.sum('savings', { where: { user_id: grantorUser.id, status: 'approved' } })) || 0) || 0;
+    }
+    if (grantorSavings <= 0) {
+      grantorSavings = parseFloat(grantorApplication.savings) || 0;
+    }
+
     return res.json({ 
         success: true, 
         message: 'Grantor is valid.',
@@ -2309,7 +2561,8 @@ const validateGrantor = async (req, res) => {
             ippis_number: grantorApplication.psn,
             email: grantorApplication.email,
             phone: grantorApplication.phone,
-            id: grantorUser?.id || grantorApplication.id
+            id: grantorUser?.id || grantorApplication.id,
+            qualifying_savings: grantorSavings
         }
     });
 
@@ -2337,7 +2590,7 @@ const approveLoan = async (req, res) => {
         const { reason, amount_approved } = req.body;
 
         // Role Check
-        const allowedRoles = ['admin', 'super_admin', 'chairman'];
+        const allowedRoles = ['admin', 'super_admin', 'chairman', 'president', 'treasurer', 'financial_secretary', 'secretary', 'assistant_secretary'];
         const { getUserRoleNames, hasPermissionForModule } = require('../middleware/rbac');
         const userRoles = await getUserRoleNames(req.user);
         const hasStaticRole = userRoles.some(r => allowedRoles.includes(r.toLowerCase().trim().replace(/[\s-]+/g, '_')));
@@ -2358,6 +2611,168 @@ const approveLoan = async (req, res) => {
             return res.status(400).json({ success: false, message: `Cannot approve loan in '${loan.status}' status.` });
         }
 
+        const ts = req.tenantSettings || {};
+        const effectiveAmount = amount_approved || loan.amount_approved || loan.amount_requested;
+
+        // Multi-stage Executive Approval Chain (NAPPS Bye-Law Art. 19 & 36)
+        if (ts.enable_multi_stage_loan_approval) {
+            // Article 19.5: Conflict of interest check
+            if (Number(loan.user_id) === Number(req.user.id)) {
+                return res.status(403).json({ success: false, message: 'Conflict of interest (Article 19.5): You cannot approve your own loan application.' });
+            }
+
+            const meta = (loan.metadata && typeof loan.metadata === 'object') ? { ...loan.metadata } : {};
+            const chain = normalizeApprovalChain({ metadata: meta }, ts);
+            const currentStageIdx = chain.stages.findIndex(
+                (s) => Number(s.stage) === Number(chain.current_stage) && s.status === 'pending'
+            );
+            const fallbackIdx = currentStageIdx !== -1
+                ? currentStageIdx
+                : chain.stages.findIndex((s) => s.status === 'pending');
+
+            if (fallbackIdx === -1) {
+                return res.status(400).json({ success: false, message: 'All executive approval stages have already been completed.' });
+            }
+
+            const activeStage = { ...chain.stages[fallbackIdx] };
+            if (!isUserAuthorizedForStage(req.user, userRoles, activeStage)) {
+                return res.status(403).json({
+                    success: false,
+                    message: `Access denied. Only authorized executives for "${activeStage.label}" can approve this stage.`
+                });
+            }
+
+            const requireDistinct = ts.require_distinct_loan_approvers !== false;
+            if (requireDistinct && chain.stages.some((s) => s.status === 'approved' && Number(s.actor_id) === Number(req.user.id))) {
+                return res.status(403).json({
+                    success: false,
+                    message: 'A different executive must approve the next stage (multi-executive approval policy).'
+                });
+            }
+
+            const actorUser = await User.findByPk(req.user.id, {
+                include: [{ model: MembershipApplication, as: 'membershipApplication', attributes: ['name', 'psn'] }]
+            });
+            const actorName = actorUser?.membershipApplication?.name || req.user.name || req.user.username || 'Executive';
+
+            activeStage.status = 'approved';
+            activeStage.actor_id = req.user.id;
+            activeStage.actor_name = actorName;
+            activeStage.actor_role = req.user.role;
+            activeStage.acted_at = new Date().toISOString();
+            activeStage.comment = reason || null;
+            activeStage.amount_approved = Number(effectiveAmount);
+            chain.stages[fallbackIdx] = activeStage;
+
+            const nextPendingStage = chain.stages.find((s) => s.status === 'pending');
+            const previousStatus = loan.status;
+
+            if (nextPendingStage) {
+                chain.current_stage = nextPendingStage.stage;
+                meta.approval_chain = chain;
+                await loan.update({
+                    status: 'awaiting_admin_review',
+                    amount_approved: effectiveAmount,
+                    metadata: meta
+                });
+
+                await ActivityLog.logActivity(
+                    req.user,
+                    'approve_loan_stage',
+                    'loan',
+                    loan.id,
+                    `Loan #${loan.id} Stage ${activeStage.stage} (${activeStage.label}) approved by ${actorName}`,
+                    { previousStatus, newStatus: 'awaiting_admin_review', stage: activeStage.stage, reason },
+                    req
+                );
+
+                // Notify borrower of stage progress
+                await Notification.create({
+                    user_id: loan.user_id,
+                    tenant_id: loan.tenant_id,
+                    type: 'loan_update',
+                    title: `Loan ${activeStage.label} Approved`,
+                    message: `${activeStage.label} approved your loan application (${actorName}). Forwarded to ${nextPendingStage.label}.`,
+                    is_read: false
+                });
+
+                // Notify next stage executives
+                try {
+                    const execUsers = await User.findAll({
+                        where: { tenant_id: loan.tenant_id, status: 'active' },
+                        attributes: ['id', 'role', 'additional_role']
+                    });
+                    for (const exec of execUsers) {
+                        if (Number(exec.id) === Number(req.user.id) || Number(exec.id) === Number(loan.user_id)) continue;
+                        const execRoles = [exec.role, exec.additional_role].filter(Boolean);
+                        if (isUserAuthorizedForStage(exec, execRoles, nextPendingStage)) {
+                            await Notification.create({
+                                user_id: exec.id,
+                                tenant_id: loan.tenant_id,
+                                type: 'loan_approval_needed',
+                                title: `Loan Review Needed: ${nextPendingStage.label}`,
+                                message: `Loan #${loan.id} (₦${parseFloat(effectiveAmount).toLocaleString()}) has passed ${activeStage.label} and awaits your review.`,
+                                is_read: false
+                            });
+                        }
+                    }
+                } catch (e) {
+                    console.error('Failed to notify next-stage executives:', e);
+                }
+
+                return res.json({
+                    success: true,
+                    message: `${activeStage.label} approved. Forwarded to ${nextPendingStage.label}.`,
+                    loan,
+                    approval_chain: chain
+                });
+            }
+
+            // Final stage approved -> waiting_disbursement
+            chain.current_stage = activeStage.stage;
+            meta.approval_chain = chain;
+            await loan.update({
+                status: 'waiting_disbursement',
+                approved_by: req.user.id,
+                approval_date: new Date(),
+                amount_approved: effectiveAmount,
+                metadata: meta
+            });
+
+            await ActivityLog.logActivity(
+                req.user,
+                'approve_loan',
+                'loan',
+                loan.id,
+                `Loan #${loan.id} final stage (${activeStage.label}) approved by ${actorName}. Reason: ${reason || 'N/A'}`,
+                { previousStatus, newStatus: 'waiting_disbursement', stage: activeStage.stage, reason },
+                req
+            );
+
+            await Notification.create({
+                user_id: loan.user_id,
+                tenant_id: loan.tenant_id,
+                type: 'loan_approved',
+                title: 'Loan Application Fully Approved',
+                message: `Your loan application for ₦${parseFloat(effectiveAmount).toLocaleString()} has passed all executive approvals and is waiting for disbursement.`,
+                is_read: false
+            });
+
+            try {
+                const user = await User.findByPk(loan.user_id, {
+                    include: [{ model: MembershipApplication, as: 'membershipApplication' }]
+                });
+                if (user && emailService.sendLoanApprovedEmail) {
+                    await emailService.sendLoanApprovedEmail(loan, user);
+                }
+            } catch (e) {
+                console.error('Failed to send approval email:', e);
+            }
+
+            return res.json({ success: true, message: 'Loan fully approved and ready for disbursement', loan, approval_chain: chain });
+        }
+
+        // Standard single-step approval for tenants without multi-stage enabled
         const updateData = {
             status: 'waiting_disbursement',
             approved_by: req.user.id,
@@ -2399,7 +2814,6 @@ const approveLoan = async (req, res) => {
                 include: [{ model: MembershipApplication, as: 'membershipApplication' }]
             });
             if (user) {
-                // Assuming emailService has sendLoanApprovedEmail, if not fallback to generic or skip
                  if (emailService.sendLoanApprovedEmail) {
                      await emailService.sendLoanApprovedEmail(loan, user);
                  }
@@ -2426,7 +2840,7 @@ const rejectLoan = async (req, res) => {
         }
 
         // Role Check
-        const allowedRoles = ['admin', 'super_admin', 'chairman'];
+        const allowedRoles = ['admin', 'super_admin', 'chairman', 'president', 'treasurer', 'financial_secretary', 'secretary', 'assistant_secretary'];
         const { getUserRoleNames, hasPermissionForModule } = require('../middleware/rbac');
         const userRoles = await getUserRoleNames(req.user);
         const hasStaticRole = userRoles.some(r => allowedRoles.includes(r.toLowerCase().trim().replace(/[\s-]+/g, '_')));
@@ -2448,11 +2862,46 @@ const rejectLoan = async (req, res) => {
             return res.status(400).json({ success: false, message: `Cannot reject loan in '${loan.status}' status. Reverse disbursement first.` });
         }
 
+        const ts = req.tenantSettings || {};
+        const meta = (loan.metadata && typeof loan.metadata === 'object') ? { ...loan.metadata } : {};
+
+        if (ts.enable_multi_stage_loan_approval) {
+            const chain = normalizeApprovalChain({ metadata: meta }, ts);
+            const idx = chain.stages.findIndex(
+                (s) => Number(s.stage) === Number(chain.current_stage) && s.status === 'pending'
+            );
+            const fallbackIdx = idx !== -1 ? idx : chain.stages.findIndex((s) => s.status === 'pending');
+
+            if (fallbackIdx !== -1) {
+                const activeStage = { ...chain.stages[fallbackIdx] };
+                if (!isUserAuthorizedForStage(req.user, userRoles, activeStage)) {
+                    return res.status(403).json({
+                        success: false,
+                        message: `Access denied. Only authorized executives for "${activeStage.label}" can disapprove this stage.`
+                    });
+                }
+                const actorUser = await User.findByPk(req.user.id, {
+                    include: [{ model: MembershipApplication, as: 'membershipApplication', attributes: ['name', 'psn'] }]
+                });
+                const actorName = actorUser?.membershipApplication?.name || req.user.name || req.user.username || 'Executive';
+
+                activeStage.status = 'rejected';
+                activeStage.actor_id = req.user.id;
+                activeStage.actor_name = actorName;
+                activeStage.actor_role = req.user.role;
+                activeStage.acted_at = new Date().toISOString();
+                activeStage.comment = reason.trim();
+                chain.stages[fallbackIdx] = activeStage;
+                meta.approval_chain = chain;
+            }
+        }
+
         const previousStatus = loan.status;
         await loan.update({
             status: 'rejected',
             approved_by: req.user.id, // Record who rejected it
-            approval_date: new Date()
+            approval_date: new Date(),
+            metadata: meta
         });
 
         // Audit Log
@@ -2469,9 +2918,10 @@ const rejectLoan = async (req, res) => {
         // Notification
         await Notification.create({
             user_id: loan.user_id,
+            tenant_id: loan.tenant_id,
             type: 'loan_rejected',
-            title: 'Loan Application Rejected',
-            message: `Your loan application has been rejected. ${reason ? 'Reason: ' + reason : ''}`,
+            title: 'Loan Application Disapproved',
+            message: `Your loan application has been disapproved. ${reason ? 'Reason: ' + reason : ''}`,
             is_read: false
         });
 

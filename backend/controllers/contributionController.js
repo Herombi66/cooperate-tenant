@@ -1983,6 +1983,235 @@ async function reprocessContributionUploadRecord(record, adminId, transaction) {
   return await processContributionForPsn(String(psn).trim(), amount, monthInt, yearInt, normalizedMethod, adminId, transaction, paymentDate);
 }
 
+// Member self-service monthly savings & receipt upload (creates or updates pending month)
+const memberUploadContribution = async (req, res) => {
+  try {
+    const mode = req.tenantSettings?.contribution_mode || 'deduct_at_source';
+    if (mode === 'deduct_at_source') {
+      return res.status(403).json({
+        success: false,
+        message: 'Self-service monthly upload is disabled for this cooperative. Contributions are deducted at source.'
+      });
+    }
+
+    const userId = req.user?.id;
+    const tenantId = req.tenantId || req.user?.tenant_id || 'default';
+    if (!userId) {
+      return res.status(401).json({ success: false, message: 'Authentication required' });
+    }
+
+    const monthInt = parseInt(String(req.body.month), 10);
+    const yearInt = parseInt(String(req.body.year), 10);
+    if (!Number.isFinite(monthInt) || !Number.isFinite(yearInt) || monthInt < 1 || monthInt > 12 || yearInt < 2020 || yearInt > 2050) {
+      return res.status(400).json({ success: false, message: 'Invalid month or year.' });
+    }
+
+    const savingsAmount = parseFloat(req.body.savings) || 0;
+    const investmentAmount = parseFloat(req.body.investment) || 0;
+    const targetSavingAmount = parseFloat(req.body.target_saving) || 0;
+
+    if (savingsAmount < 0 || investmentAmount < 0 || targetSavingAmount < 0) {
+      return res.status(400).json({ success: false, message: 'Amounts cannot be negative.' });
+    }
+
+    const totalAmount = savingsAmount + investmentAmount + targetSavingAmount;
+    if (totalAmount <= 0) {
+      return res.status(400).json({ success: false, message: 'Total contribution amount must be greater than 0.' });
+    }
+
+    const receiptUrl = req.file ? `/uploads/${req.file.filename}` : null;
+    const receiptName = req.file ? req.file.originalname : null;
+    const paymentMethod = req.body.payment_method || 'bank_transfer';
+    const notes = req.body.notes ? String(req.body.notes).trim() : null;
+
+    const existing = await Contribution.findOne({
+      where: {
+        user_id: userId,
+        tenant_id: tenantId,
+        month: monthInt,
+        year: yearInt
+      }
+    });
+
+    if (existing) {
+      if (existing.status === 'approved') {
+        return res.status(409).json({
+          success: false,
+          message: `Your contribution for ${monthInt}/${yearInt} has already been approved and cannot be modified.`
+        });
+      }
+
+      const prevMeta = (existing.metadata && typeof existing.metadata === 'object') ? existing.metadata : {};
+      if (!receiptUrl && !prevMeta.receipt_url) {
+        return res.status(400).json({ success: false, message: 'Please attach a payment receipt.' });
+      }
+
+      await existing.update({
+        savings: savingsAmount,
+        investment: investmentAmount,
+        target_saving: targetSavingAmount,
+        total_amount: totalAmount,
+        payment_method: paymentMethod,
+        notes: notes ?? existing.notes,
+        status: 'pending',
+        contribution_date: new Date(),
+        metadata: {
+          ...prevMeta,
+          submission_type: 'member_self_upload',
+          receipt_url: receiptUrl || prevMeta.receipt_url,
+          receipt_name: receiptName || prevMeta.receipt_name,
+          updated_at: new Date().toISOString(),
+          rejection_reason: null
+        }
+      });
+
+      return res.json({
+        success: true,
+        updated: true,
+        message: `Updated pending contribution for ${monthInt}/${yearInt}`,
+        data: { contribution: existing }
+      });
+    }
+
+    if (!receiptUrl) {
+      return res.status(400).json({ success: false, message: 'Please upload a payment receipt image or PDF.' });
+    }
+
+    const created = await Contribution.create({
+      tenant_id: tenantId,
+      user_id: userId,
+      savings: savingsAmount,
+      investment: investmentAmount,
+      target_saving: targetSavingAmount,
+      fixed_deposit: 0,
+      share_capital: 0,
+      total_amount: totalAmount,
+      payment_method: paymentMethod,
+      month: monthInt,
+      year: yearInt,
+      status: 'pending',
+      notes,
+      contribution_date: new Date(),
+      metadata: {
+        submission_type: 'member_self_upload',
+        receipt_url: receiptUrl,
+        receipt_name: receiptName,
+        uploaded_at: new Date().toISOString()
+      }
+    });
+
+    try {
+      await ActivityLog.logActivity(
+        req.user,
+        'member_contribution_uploaded',
+        'contribution',
+        created.id,
+        `Uploaded contribution for ${monthInt}/${yearInt}: ₦${totalAmount.toLocaleString()}`,
+        { month: monthInt, year: yearInt, totalAmount },
+        req
+      );
+    } catch {}
+
+    return res.status(201).json({
+      success: true,
+      updated: false,
+      message: `Contribution for ${monthInt}/${yearInt} uploaded and pending verification.`,
+      data: { contribution: created }
+    });
+  } catch (error) {
+    console.error('memberUploadContribution error:', error);
+    return res.status(500).json({ success: false, message: 'Failed to upload contribution.' });
+  }
+};
+
+// Approve a pending member-uploaded contribution
+const approveContribution = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const tenantId = req.tenantId || req.user?.tenant_id || 'default';
+    const contribution = await Contribution.findOne({ where: { id, tenant_id: tenantId } });
+
+    if (!contribution) {
+      return res.status(404).json({ success: false, message: 'Contribution not found' });
+    }
+    if (contribution.status === 'approved') {
+      return res.status(400).json({ success: false, message: 'Contribution is already approved' });
+    }
+
+    await contribution.update({
+      status: 'approved',
+      approved_by: req.user.id,
+      approval_date: new Date()
+    });
+
+    try {
+      await Notification.create({
+        tenant_id: tenantId,
+        user_id: contribution.user_id,
+        title: 'Monthly Contribution Approved',
+        message: `Your contribution of ₦${Number(contribution.total_amount).toLocaleString()} for ${contribution.month}/${contribution.year} has been verified and approved.`,
+        type: 'contribution',
+        is_read: false
+      });
+    } catch {}
+
+    return res.json({
+      success: true,
+      message: 'Contribution approved successfully',
+      data: { contribution }
+    });
+  } catch (error) {
+    console.error('approveContribution error:', error);
+    return res.status(500).json({ success: false, message: 'Failed to approve contribution' });
+  }
+};
+
+// Reject a pending member-uploaded contribution
+const rejectContribution = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const tenantId = req.tenantId || req.user?.tenant_id || 'default';
+    const contribution = await Contribution.findOne({ where: { id, tenant_id: tenantId } });
+
+    if (!contribution) {
+      return res.status(404).json({ success: false, message: 'Contribution not found' });
+    }
+
+    const reason = req.body?.reason ? String(req.body.reason).trim() : 'Receipt could not be verified. Please re-upload.';
+    const prevMeta = (contribution.metadata && typeof contribution.metadata === 'object') ? contribution.metadata : {};
+
+    await contribution.update({
+      status: 'rejected',
+      approved_by: req.user.id,
+      approval_date: new Date(),
+      metadata: {
+        ...prevMeta,
+        rejection_reason: reason
+      }
+    });
+
+    try {
+      await Notification.create({
+        tenant_id: tenantId,
+        user_id: contribution.user_id,
+        title: 'Monthly Contribution Rejected',
+        message: `Your contribution for ${contribution.month}/${contribution.year} was rejected: ${reason}. You can update and re-upload your receipt.`,
+        type: 'contribution',
+        is_read: false
+      });
+    } catch {}
+
+    return res.json({
+      success: true,
+      message: 'Contribution rejected',
+      data: { contribution }
+    });
+  } catch (error) {
+    console.error('rejectContribution error:', error);
+    return res.status(500).json({ success: false, message: 'Failed to reject contribution' });
+  }
+};
+
 module.exports = {
   getContributions,
   getContributionById,
@@ -1994,5 +2223,8 @@ module.exports = {
   bulkUploadContributions,
   getFeeDeductions,
   upload,
-  reprocessContributionUploadRecord
+  reprocessContributionUploadRecord,
+  memberUploadContribution,
+  approveContribution,
+  rejectContribution
 };

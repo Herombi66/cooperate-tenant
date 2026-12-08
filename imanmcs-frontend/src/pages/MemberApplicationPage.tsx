@@ -20,6 +20,9 @@ export const MemberApplicationPage: React.FC = () => {
   }
 
   const [customFields, setCustomFields] = useState<any[]>([]);
+  const autoGeneratePsn = Boolean(tenant?.settings?.auto_generate_psn) || tenantSlug === 'napps-mcs';
+  const [membershipCategory, setMembershipCategory] = useState<'napps_member' | 'non_napps_member'>('napps_member');
+  const [submittedResult, setSubmittedResult] = useState<{ psn: string; id: any; category: string } | null>(null);
   const [formData, setFormData] = useState({
     personalInfo: {
       psn: '',
@@ -89,45 +92,63 @@ export const MemberApplicationPage: React.FC = () => {
     return digits.length >= 11 && digits.length <= 15;
   };
 
+  const regConfig = tenant?.settings?.registration_form_config || {};
+  const isFieldVisible = (key: string) => regConfig[key]?.visible !== false;
+  const isFieldRequired = (key: string, defaultReq = true) =>
+    isFieldVisible(key) && (regConfig[key]?.required ?? defaultReq);
+  const getFieldLabel = (key: string, defaultLabel: string) =>
+    regConfig[key]?.label && String(regConfig[key].label).trim()
+      ? String(regConfig[key].label).trim()
+      : defaultLabel;
+
   const validateCurrentStep = (step: number) => {
     const { personalInfo, professionalInfo, cooperativeInfo } = formData;
 
     if (step === 1) {
       if (!personalInfo.firstName.trim()) return toast.error('Please enter your first name'), false;
       if (!personalInfo.lastName.trim()) return toast.error('Please enter your last name'), false;
-      if (!personalInfo.psn.trim()) return toast.error('Please enter your PSN'), false;
-      if (!isValidPsn(personalInfo.psn)) return toast.error('PSN must be 5-20 characters and contain only letters and numbers'), false;
+      if (!autoGeneratePsn) {
+        if (isFieldRequired('psn')) {
+          if (!personalInfo.psn.trim()) return toast.error(`Please enter your ${getFieldLabel('psn', 'PSN')}`), false;
+          if (!isValidPsn(personalInfo.psn)) return toast.error(`${getFieldLabel('psn', 'PSN')} must be 5-20 characters and contain only letters and numbers`), false;
+        } else if (isFieldVisible('psn') && personalInfo.psn.trim() && !isValidPsn(personalInfo.psn)) {
+          return toast.error(`${getFieldLabel('psn', 'PSN')} must be 5-20 characters and contain only letters and numbers`), false;
+        }
+      }
       if (!personalInfo.email.trim() || !isValidEmail(personalInfo.email)) return toast.error('Please enter a valid email address'), false;
       if (!personalInfo.phone.trim() || !isValidPhone(personalInfo.phone)) return toast.error('Please enter a valid phone number (at least 11 digits)'), false;
-      if (!personalInfo.dateOfBirth) return toast.error('Please select your date of birth'), false;
-      if (!personalInfo.gender) return toast.error('Please select your gender'), false;
-      if (!personalInfo.address.trim()) return toast.error('Please enter your address'), false;
+      if (isFieldRequired('dateOfBirth') && !personalInfo.dateOfBirth) return toast.error(`Please select your ${getFieldLabel('dateOfBirth', 'date of birth')}`), false;
+      if (isFieldRequired('gender') && !personalInfo.gender) return toast.error(`Please select your ${getFieldLabel('gender', 'gender')}`), false;
+      if (isFieldRequired('address') && !personalInfo.address.trim()) return toast.error(`Please enter your ${getFieldLabel('address', 'address')}`), false;
       
       // Validate custom fields
       for (const field of customFields) {
         if (field.is_required && !formData.customFields[field.field_key]) {
-          return toast.error(`Please enter a value for ${field.field_label}`), false;
+          return toast.error(`Please enter a value for ${field.field_name || field.field_label}`), false;
         }
       }
       return true;
     }
 
     if (step === 2) {
-      if (!professionalInfo.facilityName.trim()) return toast.error('Please enter your facility name'), false;
-      if (!professionalInfo.position.trim()) return toast.error('Please enter your position/title'), false;
-      if (!professionalInfo.yearsOfExperience) return toast.error('Please select your years of experience'), false;
-      if (!professionalInfo.monthlyIncome) return toast.error('Please select your monthly income range'), false;
-      if (!professionalInfo.facilityAddress.trim()) return toast.error('Please enter your facility address'), false;
+      const isNonNapps = autoGeneratePsn && membershipCategory === 'non_napps_member';
+      if (!isNonNapps && isFieldRequired('facilityName') && !professionalInfo.facilityName.trim()) return toast.error(`Please enter your ${getFieldLabel('facilityName', 'school name')}`), false;
+      if (isFieldRequired('position') && !professionalInfo.position.trim()) return toast.error(`Please enter your ${isNonNapps ? 'occupation / role' : getFieldLabel('position', 'position/title')}`), false;
+      if (isFieldRequired('yearsOfExperience') && !professionalInfo.yearsOfExperience) return toast.error(`Please select your ${getFieldLabel('yearsOfExperience', 'years of experience')}`), false;
+      if (isFieldRequired('monthlyIncome') && !professionalInfo.monthlyIncome) return toast.error(`Please select your ${getFieldLabel('monthlyIncome', 'monthly income range')}`), false;
+      if (!isNonNapps && isFieldRequired('facilityAddress') && !professionalInfo.facilityAddress.trim()) return toast.error(`Please enter your ${getFieldLabel('facilityAddress', 'school address')}`), false;
       return true;
     }
 
     if (step === 3) {
-      const savings = parseFloat(cooperativeInfo.initialSavings) || 0;
-      const investment = parseFloat(cooperativeInfo.initialInvestment) || 0;
-      const totalContribution = savings + investment;
-      if (totalContribution < 5000) {
-        toast.error('Combined savings and investment must be at least ₦5,000');
-        return false;
+      if (isFieldVisible('initialSavings') && isFieldRequired('initialSavings')) {
+        const savings = parseFloat(cooperativeInfo.initialSavings) || 0;
+        const investment = parseFloat(cooperativeInfo.initialInvestment) || 0;
+        const totalContribution = savings + investment;
+        if (totalContribution < 5000) {
+          toast.error('Combined savings and investment must be at least ₦5,000');
+          return false;
+        }
       }
       return true;
     }
@@ -182,24 +203,28 @@ export const MemberApplicationPage: React.FC = () => {
       // Prepare data for backend API
       const applicationData = {
         name: `${personalInfo.firstName} ${personalInfo.lastName}`,
-        psn: normalizePsn(personalInfo.psn),
+        psn: autoGeneratePsn ? undefined : normalizePsn(personalInfo.psn),
         email: personalInfo.email.trim(),
         phone: personalInfo.phone.trim(),
         facility_name: professionalInfo.facilityName,
-        next_of_kin_name: `${personalInfo.firstName} ${personalInfo.lastName}`, // Using same as applicant for now
-        next_of_kin_phone: personalInfo.phone.trim(), // Using same phone for now
+        membership_category: membershipCategory,
+        next_of_kin_name: `${personalInfo.firstName} ${personalInfo.lastName}`,
+        next_of_kin_phone: personalInfo.phone.trim(),
         savings: savings,
         investment: investment,
         target_saving: parseFloat(cooperativeInfo.targetSavings) || 0,
-        target_period: 12, // Default to 12 months
-        metadata: formData.customFields
+        target_period: 12,
+        metadata: {
+          ...formData.customFields,
+          membership_category: membershipCategory
+        }
       };
 
       console.log('Submitting application data:', applicationData);
 
       try {
         await api.post('/applications/check-duplicate', {
-          psn: applicationData.psn,
+          ...(applicationData.psn ? { psn: applicationData.psn } : {}),
           email: applicationData.email
         });
       } catch (error: any) {
@@ -219,11 +244,16 @@ export const MemberApplicationPage: React.FC = () => {
       console.log('API Response:', response.data);
 
       const applicationId = response.data?.application?.id || response.data?.application_id;
-      const submittedPsn = response.data?.application?.psn || applicationData.psn;
+      const submittedPsn = response.data?.application?.psn || applicationData.psn || '';
+      setSubmittedResult({
+        id: applicationId,
+        psn: submittedPsn,
+        category: membershipCategory
+      });
 
       // Show success message
       toast.success(
-        `🎉 Application submitted successfully!\n\nApplication ID: ${applicationId}\nPSN: ${submittedPsn}\n\nThank you for applying to IMAN Cooperative!`,
+        `🎉 Application submitted successfully!\n\nApplication ID: ${applicationId}\nMembership No / PSN: ${submittedPsn}`,
         { duration: 8000 }
       );
 
@@ -302,20 +332,61 @@ export const MemberApplicationPage: React.FC = () => {
         <h3 className="text-lg font-semibold text-gray-900">Personal Information</h3>
       </div>
       
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        <div>
-          <label htmlFor="membership-psn" className="block text-sm font-medium text-gray-700 mb-1">PSN (Personal Subhead Number) *</label>
-          <input
-            id="membership-psn"
-            type="text"
-            required
-            value={formData.personalInfo.psn}
-            onChange={(e) => handleInputChange('personalInfo', 'psn', e.target.value)}
-            className="w-full border border-gray-300 rounded-lg px-3 py-2 focus:ring-2 focus:ring-primary-500 focus:border-transparent"
-            placeholder="Enter your PSN"
-          />
-          <p className="text-xs text-gray-500 mt-1">5-20 characters (letters and numbers only).</p>
+      {autoGeneratePsn && (
+        <div className="p-4 rounded-xl border border-emerald-200 bg-emerald-50/70 space-y-3">
+          <div className="text-sm font-bold text-gray-900">Select Registration Category *</div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <button
+              type="button"
+              onClick={() => setMembershipCategory('napps_member')}
+              className={`p-3.5 rounded-xl border-2 text-left transition-all ${
+                membershipCategory === 'napps_member'
+                  ? 'border-emerald-700 bg-white shadow-sm ring-2 ring-emerald-600/20'
+                  : 'border-gray-200 bg-white/70 hover:border-emerald-300'
+              }`}
+            >
+              <div className="font-bold text-sm text-gray-900">Register as NAPPS Member</div>
+              <div className="text-xs text-gray-600 mt-1">
+                Private school proprietor / NAPPS member. Assigns ID format: <span className="font-mono font-semibold text-emerald-700">NAPPS-MCS-0001</span>
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setMembershipCategory('non_napps_member')}
+              className={`p-3.5 rounded-xl border-2 text-left transition-all ${
+                membershipCategory === 'non_napps_member'
+                  ? 'border-emerald-700 bg-white shadow-sm ring-2 ring-emerald-600/20'
+                  : 'border-gray-200 bg-white/70 hover:border-emerald-300'
+              }`}
+            >
+              <div className="font-bold text-sm text-gray-900">Register as Non-NAPPS Member</div>
+              <div className="text-xs text-gray-600 mt-1">
+                Other eligible applicant (Bye-Law Art. 8.2). Assigns ID format: <span className="font-mono font-semibold text-emerald-700">MCS-0001</span>
+              </div>
+            </button>
+          </div>
         </div>
+      )}
+
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        {!autoGeneratePsn && isFieldVisible('psn') && (
+          <div>
+            <label htmlFor="membership-psn" className="block text-sm font-medium text-gray-700 mb-1">
+              {getFieldLabel('psn', 'PSN (Personal Subhead Number)')} {isFieldRequired('psn') ? '*' : ''}
+            </label>
+            <input
+              id="membership-psn"
+              type="text"
+              required={isFieldRequired('psn')}
+              value={formData.personalInfo.psn}
+              onChange={(e) => handleInputChange('personalInfo', 'psn', e.target.value)}
+              className="w-full border border-gray-300 rounded-lg px-3 py-2 focus:ring-2 focus:ring-primary-500 focus:border-transparent"
+              placeholder={`Enter your ${getFieldLabel('psn', 'PSN')}`}
+            />
+            <p className="text-xs text-gray-500 mt-1">5-20 characters (letters and numbers only).</p>
+          </div>
+        )}
         <div>
           <label htmlFor="membership-first-name" className="block text-sm font-medium text-gray-700 mb-1">First Name *</label>
           <input
@@ -360,44 +431,56 @@ export const MemberApplicationPage: React.FC = () => {
             className="w-full border border-gray-300 rounded-lg px-3 py-2 focus:ring-2 focus:ring-primary-500 focus:border-transparent"
           />
         </div>
+        {isFieldVisible('dateOfBirth') && (
+          <div>
+            <label htmlFor="membership-dob" className="block text-sm font-medium text-gray-700 mb-1">
+              {getFieldLabel('dateOfBirth', 'Date of Birth')} {isFieldRequired('dateOfBirth') ? '*' : ''}
+            </label>
+            <input
+              id="membership-dob"
+              type="date"
+              required={isFieldRequired('dateOfBirth')}
+              value={formData.personalInfo.dateOfBirth}
+              onChange={(e) => handleInputChange('personalInfo', 'dateOfBirth', e.target.value)}
+              className="w-full border border-gray-300 rounded-lg px-3 py-2 focus:ring-2 focus:ring-primary-500 focus:border-transparent"
+            />
+          </div>
+        )}
+        {isFieldVisible('gender') && (
+          <div>
+            <label htmlFor="membership-gender" className="block text-sm font-medium text-gray-700 mb-1">
+              {getFieldLabel('gender', 'Gender')} {isFieldRequired('gender') ? '*' : ''}
+            </label>
+            <select
+              id="membership-gender"
+              required={isFieldRequired('gender')}
+              value={formData.personalInfo.gender}
+              onChange={(e) => handleInputChange('personalInfo', 'gender', e.target.value)}
+              className="w-full border border-gray-300 rounded-lg px-3 py-2 focus:ring-2 focus:ring-primary-500 focus:border-transparent"
+            >
+              <option value="">Select Gender</option>
+              <option value="male">Male</option>
+              <option value="female">Female</option>
+            </select>
+          </div>
+        )}
+      </div>
+      
+      {isFieldVisible('address') && (
         <div>
-          <label htmlFor="membership-dob" className="block text-sm font-medium text-gray-700 mb-1">Date of Birth *</label>
-          <input
-            id="membership-dob"
-            type="date"
-            required
-            value={formData.personalInfo.dateOfBirth}
-            onChange={(e) => handleInputChange('personalInfo', 'dateOfBirth', e.target.value)}
+          <label htmlFor="membership-address" className="block text-sm font-medium text-gray-700 mb-1">
+            {getFieldLabel('address', 'Address')} {isFieldRequired('address') ? '*' : ''}
+          </label>
+          <textarea
+            id="membership-address"
+            required={isFieldRequired('address')}
+            rows={3}
+            value={formData.personalInfo.address}
+            onChange={(e) => handleInputChange('personalInfo', 'address', e.target.value)}
             className="w-full border border-gray-300 rounded-lg px-3 py-2 focus:ring-2 focus:ring-primary-500 focus:border-transparent"
           />
         </div>
-        <div>
-          <label htmlFor="membership-gender" className="block text-sm font-medium text-gray-700 mb-1">Gender *</label>
-          <select
-            id="membership-gender"
-            required
-            value={formData.personalInfo.gender}
-            onChange={(e) => handleInputChange('personalInfo', 'gender', e.target.value)}
-            className="w-full border border-gray-300 rounded-lg px-3 py-2 focus:ring-2 focus:ring-primary-500 focus:border-transparent"
-          >
-            <option value="">Select Gender</option>
-            <option value="male">Male</option>
-            <option value="female">Female</option>
-          </select>
-        </div>
-      </div>
-      
-      <div>
-        <label htmlFor="membership-address" className="block text-sm font-medium text-gray-700 mb-1">Address *</label>
-        <textarea
-          id="membership-address"
-          required
-          rows={3}
-          value={formData.personalInfo.address}
-          onChange={(e) => handleInputChange('personalInfo', 'address', e.target.value)}
-          className="w-full border border-gray-300 rounded-lg px-3 py-2 focus:ring-2 focus:ring-primary-500 focus:border-transparent"
-        />
-      </div>
+      )}
 
       {/* Render Dynamic Custom Fields */}
       {customFields.length > 0 && (
@@ -456,83 +539,108 @@ export const MemberApplicationPage: React.FC = () => {
     </div>
   );
 
-  const renderProfessionalInfo = () => (
+  const renderProfessionalInfo = () => {
+    const isNonNapps = autoGeneratePsn && membershipCategory === 'non_napps_member';
+    return (
     <div className="space-y-6">
       <div className="flex items-center mb-4">
         <Briefcase className="w-5 h-5 text-primary-500 mr-2" />
-        <h3 className="text-lg font-semibold text-gray-900">Professional Information</h3>
+        <h3 className="text-lg font-semibold text-gray-900">
+          {isNonNapps ? 'Occupation & Income Information' : 'School & Professional Information'}
+        </h3>
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        <div>
-          <label htmlFor="membership-facility-name" className="block text-sm font-medium text-gray-700 mb-1">Healthcare Facility Name *</label>
-          <input
-            id="membership-facility-name"
-            type="text"
-            required
-            value={formData.professionalInfo.facilityName}
-            onChange={(e) => handleInputChange('professionalInfo', 'facilityName', e.target.value)}
-            className="w-full border border-gray-300 rounded-lg px-3 py-2 focus:ring-2 focus:ring-primary-500 focus:border-transparent"
-          />
-        </div>
-        <div>
-          <label htmlFor="membership-position" className="block text-sm font-medium text-gray-700 mb-1">Position/Title *</label>
-          <input
-            id="membership-position"
-            type="text"
-            required
-            value={formData.professionalInfo.position}
-            onChange={(e) => handleInputChange('professionalInfo', 'position', e.target.value)}
-            className="w-full border border-gray-300 rounded-lg px-3 py-2 focus:ring-2 focus:ring-primary-500 focus:border-transparent"
-          />
-        </div>
-        <div>
-          <label htmlFor="membership-years-exp" className="block text-sm font-medium text-gray-700 mb-1">Years of Experience *</label>
-          <select
-            id="membership-years-exp"
-            required
-            value={formData.professionalInfo.yearsOfExperience}
-            onChange={(e) => handleInputChange('professionalInfo', 'yearsOfExperience', e.target.value)}
-            className="w-full border border-gray-300 rounded-lg px-3 py-2 focus:ring-2 focus:ring-primary-500 focus:border-transparent"
-          >
-            <option value="">Select Experience</option>
-            <option value="0-2">0-2 years</option>
-            <option value="3-5">3-5 years</option>
-            <option value="6-10">6-10 years</option>
-            <option value="10+">10+ years</option>
-          </select>
-        </div>
-        <div>
-          <label htmlFor="membership-monthly-income" className="block text-sm font-medium text-gray-700 mb-1">Monthly Income Range *</label>
-          <select
-            id="membership-monthly-income"
-            required
-            value={formData.professionalInfo.monthlyIncome}
-            onChange={(e) => handleInputChange('professionalInfo', 'monthlyIncome', e.target.value)}
-            className="w-full border border-gray-300 rounded-lg px-3 py-2 focus:ring-2 focus:ring-primary-500 focus:border-transparent"
-          >
-            <option value="">Select Income Range</option>
-            <option value="50000-100000">₦50,000 - ₦100,000</option>
-            <option value="100000-200000">₦100,000 - ₦200,000</option>
-            <option value="200000-500000">₦200,000 - ₦500,000</option>
-            <option value="500000+">₦500,000+</option>
-          </select>
-        </div>
+        {!isNonNapps && isFieldVisible('facilityName') && (
+          <div>
+            <label htmlFor="membership-facility-name" className="block text-sm font-medium text-gray-700 mb-1">
+              {getFieldLabel('facilityName', 'School Name')} {isFieldRequired('facilityName') ? '*' : ''}
+            </label>
+            <input
+              id="membership-facility-name"
+              type="text"
+              required={isFieldRequired('facilityName')}
+              value={formData.professionalInfo.facilityName}
+              onChange={(e) => handleInputChange('professionalInfo', 'facilityName', e.target.value)}
+              className="w-full border border-gray-300 rounded-lg px-3 py-2 focus:ring-2 focus:ring-primary-500 focus:border-transparent"
+            />
+          </div>
+        )}
+        {isFieldVisible('position') && (
+          <div>
+            <label htmlFor="membership-position" className="block text-sm font-medium text-gray-700 mb-1">
+              {isNonNapps ? 'Occupation / Role' : getFieldLabel('position', 'Position/Title')} {isFieldRequired('position') ? '*' : ''}
+            </label>
+            <input
+              id="membership-position"
+              type="text"
+              required={isFieldRequired('position')}
+              value={formData.professionalInfo.position}
+              onChange={(e) => handleInputChange('professionalInfo', 'position', e.target.value)}
+              className="w-full border border-gray-300 rounded-lg px-3 py-2 focus:ring-2 focus:ring-primary-500 focus:border-transparent"
+            />
+          </div>
+        )}
+        {isFieldVisible('yearsOfExperience') && (
+          <div>
+            <label htmlFor="membership-years-exp" className="block text-sm font-medium text-gray-700 mb-1">
+              {getFieldLabel('yearsOfExperience', 'Years of Experience')} {isFieldRequired('yearsOfExperience') ? '*' : ''}
+            </label>
+            <select
+              id="membership-years-exp"
+              required={isFieldRequired('yearsOfExperience')}
+              value={formData.professionalInfo.yearsOfExperience}
+              onChange={(e) => handleInputChange('professionalInfo', 'yearsOfExperience', e.target.value)}
+              className="w-full border border-gray-300 rounded-lg px-3 py-2 focus:ring-2 focus:ring-primary-500 focus:border-transparent"
+            >
+              <option value="">Select Experience</option>
+              <option value="0-2">0-2 years</option>
+              <option value="3-5">3-5 years</option>
+              <option value="6-10">6-10 years</option>
+              <option value="10+">10+ years</option>
+            </select>
+          </div>
+        )}
+        {isFieldVisible('monthlyIncome') && (
+          <div>
+            <label htmlFor="membership-monthly-income" className="block text-sm font-medium text-gray-700 mb-1">
+              {getFieldLabel('monthlyIncome', 'Monthly Income Range')} {isFieldRequired('monthlyIncome') ? '*' : ''}
+            </label>
+            <select
+              id="membership-monthly-income"
+              required={isFieldRequired('monthlyIncome')}
+              value={formData.professionalInfo.monthlyIncome}
+              onChange={(e) => handleInputChange('professionalInfo', 'monthlyIncome', e.target.value)}
+              className="w-full border border-gray-300 rounded-lg px-3 py-2 focus:ring-2 focus:ring-primary-500 focus:border-transparent"
+            >
+              <option value="">Select Income Range</option>
+              <option value="50000-100000">₦50,000 - ₦100,000</option>
+              <option value="100000-200000">₦100,000 - ₦200,000</option>
+              <option value="200000-500000">₦200,000 - ₦500,000</option>
+              <option value="500000+">₦500,000+</option>
+            </select>
+          </div>
+        )}
       </div>
 
-      <div>
-        <label htmlFor="membership-facility-address" className="block text-sm font-medium text-gray-700 mb-1">Facility Address *</label>
-        <textarea
-          id="membership-facility-address"
-          required
-          rows={3}
-          value={formData.professionalInfo.facilityAddress}
-          onChange={(e) => handleInputChange('professionalInfo', 'facilityAddress', e.target.value)}
-          className="w-full border border-gray-300 rounded-lg px-3 py-2 focus:ring-2 focus:ring-primary-500 focus:border-transparent"
-        />
-      </div>
+      {!isNonNapps && isFieldVisible('facilityAddress') && (
+        <div>
+          <label htmlFor="membership-facility-address" className="block text-sm font-medium text-gray-700 mb-1">
+            {getFieldLabel('facilityAddress', 'School Address')} {isFieldRequired('facilityAddress') ? '*' : ''}
+          </label>
+          <textarea
+            id="membership-facility-address"
+            required={isFieldRequired('facilityAddress')}
+            rows={3}
+            value={formData.professionalInfo.facilityAddress}
+            onChange={(e) => handleInputChange('professionalInfo', 'facilityAddress', e.target.value)}
+            className="w-full border border-gray-300 rounded-lg px-3 py-2 focus:ring-2 focus:ring-primary-500 focus:border-transparent"
+          />
+        </div>
+      )}
     </div>
-  );
+    );
+  };
 
   const renderCooperativeInfo = () => (
     <div className="space-y-6">
@@ -542,32 +650,40 @@ export const MemberApplicationPage: React.FC = () => {
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        <div>
-          <label htmlFor="membership-initial-savings" className="block text-sm font-medium text-gray-700 mb-1">Initial Savings (₦) *</label>
-          <input
-            id="membership-initial-savings"
-            type="number"
-            required
-            min="0"
-            value={formData.cooperativeInfo.initialSavings}
-            onChange={(e) => handleInputChange('cooperativeInfo', 'initialSavings', e.target.value)}
-            className="w-full border border-gray-300 rounded-lg px-3 py-2 focus:ring-2 focus:ring-primary-500 focus:border-transparent"
-            placeholder="0"
-          />
-        </div>
-        <div>
-          <label htmlFor="membership-initial-investment" className="block text-sm font-medium text-gray-700 mb-1">Initial Investment/Shares (₦) *</label>
-          <input
-            id="membership-initial-investment"
-            type="number"
-            required
-            min="0"
-            value={formData.cooperativeInfo.initialInvestment}
-            onChange={(e) => handleInputChange('cooperativeInfo', 'initialInvestment', e.target.value)}
-            className="w-full border border-gray-300 rounded-lg px-3 py-2 focus:ring-2 focus:ring-primary-500 focus:border-transparent"
-            placeholder="0"
-          />
-        </div>
+        {isFieldVisible('initialSavings') && (
+          <div>
+            <label htmlFor="membership-initial-savings" className="block text-sm font-medium text-gray-700 mb-1">
+              {getFieldLabel('initialSavings', 'Initial Savings (₦)')} {isFieldRequired('initialSavings') ? '*' : ''}
+            </label>
+            <input
+              id="membership-initial-savings"
+              type="number"
+              required={isFieldRequired('initialSavings')}
+              min="0"
+              value={formData.cooperativeInfo.initialSavings}
+              onChange={(e) => handleInputChange('cooperativeInfo', 'initialSavings', e.target.value)}
+              className="w-full border border-gray-300 rounded-lg px-3 py-2 focus:ring-2 focus:ring-primary-500 focus:border-transparent"
+              placeholder="0"
+            />
+          </div>
+        )}
+        {isFieldVisible('initialInvestment') && (
+          <div>
+            <label htmlFor="membership-initial-investment" className="block text-sm font-medium text-gray-700 mb-1">
+              {getFieldLabel('initialInvestment', 'Initial Investment/Shares (₦)')} {isFieldRequired('initialInvestment', false) ? '*' : ''}
+            </label>
+            <input
+              id="membership-initial-investment"
+              type="number"
+              required={isFieldRequired('initialInvestment', false)}
+              min="0"
+              value={formData.cooperativeInfo.initialInvestment}
+              onChange={(e) => handleInputChange('cooperativeInfo', 'initialInvestment', e.target.value)}
+              className="w-full border border-gray-300 rounded-lg px-3 py-2 focus:ring-2 focus:ring-primary-500 focus:border-transparent"
+              placeholder="0"
+            />
+          </div>
+        )}
       </div>
 
       <div className="bg-gray-50 p-4 rounded-lg">
@@ -626,12 +742,18 @@ export const MemberApplicationPage: React.FC = () => {
         </div>
 
         <div>
-          <h4 className="font-medium text-gray-900 mb-2">Professional Information</h4>
+          <h4 className="font-medium text-gray-900 mb-2">
+            {autoGeneratePsn && membershipCategory === 'non_napps_member' ? 'Occupation & Income Information' : 'Professional Information'}
+          </h4>
           <p className="text-sm text-gray-600">
-            <strong>Facility:</strong> {formData.professionalInfo.facilityName}<br/>
-            <strong>Position:</strong> {formData.professionalInfo.position}<br/>
-            <strong>Experience:</strong> {formData.professionalInfo.yearsOfExperience}<br/>
-            <strong>Income:</strong> {formData.professionalInfo.monthlyIncome}
+            {!(autoGeneratePsn && membershipCategory === 'non_napps_member') && isFieldVisible('facilityName') && (
+              <><strong>{getFieldLabel('facilityName', 'School Name')}:</strong> {formData.professionalInfo.facilityName}<br/></>
+            )}
+            {isFieldVisible('position') && (
+              <><strong>{autoGeneratePsn && membershipCategory === 'non_napps_member' ? 'Occupation / Role' : getFieldLabel('position', 'Position')}:</strong> {formData.professionalInfo.position}<br/></>
+            )}
+            {isFieldVisible('yearsOfExperience') && (<><strong>{getFieldLabel('yearsOfExperience', 'Experience')}:</strong> {formData.professionalInfo.yearsOfExperience}<br/></>)}
+            {isFieldVisible('monthlyIncome') && (<><strong>{getFieldLabel('monthlyIncome', 'Income')}:</strong> {formData.professionalInfo.monthlyIncome}</>)}
           </p>
         </div>
 
@@ -648,8 +770,8 @@ export const MemberApplicationPage: React.FC = () => {
 
       <div className="bg-primary-50 p-4 rounded-lg">
         <p className="text-sm text-primary-800">
-          <strong>Important:</strong> By submitting this application, you agree to the terms and conditions of IMAN Cooperative.
-          Your application will be reviewed and you will be contacted within 3-5 business days.
+          <strong>Schedule XI — Members&apos; Declaration:</strong> I voluntarily apply for membership of{' '}
+          {tenant?.name || 'the Cooperative'} and agree to abide by its Constitution, Bye-Laws, policies and lawful decisions. I undertake to pay my approved obligations, repay loans when due, protect Society property and conduct myself honestly.
         </p>
       </div>
     </div>
@@ -658,6 +780,23 @@ export const MemberApplicationPage: React.FC = () => {
   return (
     <div className="min-h-screen bg-gray-50 py-8">
       <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8">
+        {submittedResult && (
+          <div className="mb-6 p-5 rounded-xl bg-emerald-50 border-2 border-emerald-600 text-emerald-950 space-y-2">
+            <div className="font-bold text-lg flex items-center gap-2">
+              <CheckCircle className="w-5 h-5 text-emerald-700" />
+              Application Submitted Successfully
+            </div>
+            <p className="text-sm">
+              Your Membership / PSN Number:{' '}
+              <span className="font-mono font-extrabold bg-white px-2.5 py-1 rounded border border-emerald-300">
+                {submittedResult.psn}
+              </span>
+            </p>
+            <p className="text-xs text-emerald-800">
+              Please save this number. Once your application is approved, use it to log in and complete your profile.
+            </p>
+          </div>
+        )}
         {/* Header */}
         <div className="text-center mb-8">
           <h1 className="text-3xl font-bold text-gray-900 mb-2">Join {tenant?.name || 'Cooperative Society'}</h1>

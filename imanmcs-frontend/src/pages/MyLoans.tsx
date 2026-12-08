@@ -7,6 +7,7 @@ import toast from 'react-hot-toast';
 import AgentAgreementModal from '../components/AgentAgreementModal';
 import MurabahaContractModal from '../components/MurabahaContractModal';
 import { useTenantTerminology } from '../utils/tenantTerminology';
+import { LoanApprovalChainStepper, ApprovalChainData } from '../components/Common/LoanApprovalChainStepper';
 
 interface Loan {
   id: number;
@@ -18,6 +19,7 @@ interface Loan {
   approval_date: string | null;
   guarantor_name: string;
   guarantor_status: string;
+  approval_chain?: ApprovalChainData | null;
   purpose: string;
   agreements?: {
     id: number;
@@ -298,6 +300,13 @@ export const MyLoans: React.FC = () => {
                             View Details
                           </button>
                         </div>
+
+                        <LoanApprovalChainStepper
+                          guarantorStatus={loan.guarantor_status}
+                          loanStatus={loan.status}
+                          approvalChain={loan.approval_chain}
+                          compact
+                        />
                       </div>
                     </div>
                   </div>
@@ -526,6 +535,12 @@ export const MyLoans: React.FC = () => {
                   </div>
                 </div>
               </div>
+
+              <LoanApprovalChainStepper
+                guarantorStatus={selectedLoan.guarantor_status}
+                loanStatus={selectedLoan.status}
+                approvalChain={selectedLoan.approval_chain}
+              />
 
               <div className="border-t pt-4 mt-4">
                   <h4 className="text-sm font-medium text-gray-900 mb-2">Agreement History</h4>

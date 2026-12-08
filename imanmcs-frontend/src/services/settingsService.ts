@@ -74,6 +74,37 @@ export interface Settings {
   currency_name: string;
 
   // 6. Contribution rules
+  contribution_mode?: 'deduct_at_source' | 'member_self_upload' | 'both';
+  bank_account_notice?: {
+    enabled: boolean;
+    bank_name: string;
+    account_number: string;
+    account_name: string;
+    display_seconds: number;
+  };
+  registration_form_config?: Record<string, {
+    visible: boolean;
+    required: boolean;
+    label?: string;
+  }>;
+  auto_generate_psn?: boolean;
+  require_profile_completion?: boolean;
+  require_nin_or_bvn_for_loan?: boolean;
+  require_guarantor_savings_coverage?: boolean;
+  guarantor_savings_coverage_percent?: number;
+  enforce_guarantor_half_savings_cap?: boolean;
+  guarantor_borrower_savings_cap_percent?: number;
+  chronological_savings_only?: boolean;
+  non_interest_school_scheme?: boolean;
+  require_bylaw_popup?: boolean;
+  enable_multi_stage_loan_approval?: boolean;
+  require_distinct_loan_approvers?: boolean;
+  loan_approval_stages?: Array<{
+    stage: number;
+    label: string;
+    roles: string[];
+    user_ids?: number[];
+  }>;
   minimum_savings: number;
   minimum_target_savings: number;
   target_savings_min_period?: number;

@@ -82,6 +82,9 @@ class TenantSettingsService {
       bad_debt_reserve_percentage: 3.5,
       general_reserve_percentage: 2.8,
       member_dividend_percentage: 73.7,
+      enforce_bylaw_dividend_eligibility: false,
+      dividend_cutoff_month: 6,
+      non_interest_profit_sharing: false,
 
       // 10. Registration fee
       registration_fee: 2000,
@@ -231,6 +234,61 @@ class TenantSettingsService {
       email_notifications: true,
       sms_notifications: false,
       reminder_days: 7,
+
+      // Collection Mode & Bank Account Refresh Notice
+      contribution_mode: 'deduct_at_source', // 'deduct_at_source' | 'member_self_upload' | 'both'
+      bank_account_notice: {
+        enabled: false,
+        bank_name: '',
+        account_number: '',
+        account_name: '',
+        display_seconds: 8
+      },
+
+      // Dynamic Registration Form Configuration (visibility, required, label overrides for standard fields)
+      registration_form_config: {
+        psn: { visible: true, required: true, label: '' },
+        dateOfBirth: { visible: true, required: true, label: 'Date of Birth' },
+        gender: { visible: true, required: true, label: 'Gender' },
+        address: { visible: true, required: true, label: 'Home Address' },
+        facilityName: { visible: true, required: true, label: 'School Name' },
+        position: { visible: true, required: true, label: 'Position / Title' },
+        yearsOfExperience: { visible: true, required: true, label: 'Years of Experience' },
+        monthlyIncome: { visible: true, required: true, label: 'Monthly Income Range' },
+        facilityAddress: { visible: true, required: true, label: 'School Address' },
+        initialSavings: { visible: true, required: true, label: 'Initial Monthly Savings (₦)' },
+        initialInvestment: { visible: true, required: false, label: 'Initial Monthly Investment (₦)' },
+        nextOfKin: { visible: true, required: false, label: 'Next of Kin Details' }
+      },
+
+      // Bye-Law & Onboarding Policy Toggles (Non-Hardcoded, per-tenant)
+      auto_generate_psn: false,
+      require_profile_completion: false,
+      require_nin_or_bvn_for_loan: false,
+      require_guarantor_savings_coverage: false,
+      guarantor_savings_coverage_percent: 100,
+      enforce_guarantor_half_savings_cap: false,
+      guarantor_borrower_savings_cap_percent: 50,
+      chronological_savings_only: true,
+      non_interest_school_scheme: false,
+      require_bylaw_popup: false,
+      enable_multi_stage_loan_approval: false,
+      require_distinct_loan_approvers: true,
+      loan_approval_stages: [
+        {
+          stage: 1,
+          label: 'Credit & Loans Committee / Treasurer Review',
+          roles: ['treasurer', 'financial_secretary', 'secretary'],
+          user_ids: []
+        },
+        {
+          stage: 2,
+          label: 'Management Committee / Chairman Final Approval',
+          roles: ['chairman', 'president', 'admin', 'super_admin'],
+          user_ids: []
+        }
+      ],
+
       agent_agreement_template: '<h2>Agent Agreement</h2><p>This Agreement is made on [Date] between [Cooperative Name] (Principal) and [Member Name] (Agent).</p><p>1. <strong>Appointment:</strong> The Principal appoints the Agent to purchase the Goods...</p>',
       murabaha_contract_template: '<h2>Murabaha Contract</h2><p>This Contract is made on [Date] between [Cooperative Name] and [Member Name].</p><p>1. <strong>Sale:</strong> The Seller sells the Goods to the Buyer for the Total Price...</p>'
     };
@@ -240,19 +298,19 @@ class TenantSettingsService {
    * Helper to map keys to Settings categories
    */
   getCategoryForKey(key) {
-    if (['cooperative_name', 'registration_number', 'address', 'contact_email', 'contact_phone', 'contact_website', 'support_phone', 'cooperative_logo', 'currency_code', 'currency_symbol', 'currency_name'].includes(key)) {
+    if (['cooperative_name', 'registration_number', 'address', 'contact_email', 'contact_phone', 'contact_website', 'support_phone', 'cooperative_logo', 'currency_code', 'currency_symbol', 'currency_name', 'bank_account_notice', 'registration_form_config', 'auto_generate_psn', 'require_profile_completion', 'require_bylaw_popup'].includes(key)) {
       return 'general';
     }
-    if (['minimum_savings', 'minimum_target_savings', 'target_savings_min_period', 'allow_voluntary_savings', 'savings_withdrawal_lock_months', 'max_savings_withdrawal_percent', 'registration_fee', 'auto_deduct_registration_fee', 'monthly_admin_fee', 'auto_deduct_monthly_admin_fee'].includes(key)) {
+    if (['contribution_mode', 'chronological_savings_only', 'minimum_savings', 'minimum_target_savings', 'target_savings_min_period', 'allow_voluntary_savings', 'savings_withdrawal_lock_months', 'max_savings_withdrawal_percent', 'registration_fee', 'auto_deduct_registration_fee', 'monthly_admin_fee', 'auto_deduct_monthly_admin_fee'].includes(key)) {
       return 'contributions';
     }
-    if (['max_loan_amount', 'max_cash_loan', 'investment_loan_multiplier', 'default_repayment_period', 'min_membership_months_for_loan', 'loan_interest_rate', 'late_payment_fee', 'max_active_loans_per_member', 'require_guarantors', 'min_guarantors_count', 'agent_agreement_template', 'murabaha_contract_template'].includes(key)) {
+    if (['max_loan_amount', 'max_cash_loan', 'investment_loan_multiplier', 'default_repayment_period', 'min_membership_months_for_loan', 'loan_interest_rate', 'late_payment_fee', 'max_active_loans_per_member', 'require_guarantors', 'min_guarantors_count', 'require_guarantor_savings_coverage', 'guarantor_savings_coverage_percent', 'enforce_guarantor_half_savings_cap', 'guarantor_borrower_savings_cap_percent', 'non_interest_school_scheme', 'enable_multi_stage_loan_approval', 'require_distinct_loan_approvers', 'loan_approval_stages', 'agent_agreement_template', 'murabaha_contract_template'].includes(key)) {
       return 'loans';
     }
     if (['minimum_investment', 'investment_lock_period_months', 'expected_roi_percent', 'allow_early_liquidation', 'early_termination_penalty_percent'].includes(key)) {
       return 'investments';
     }
-    if (['profit_sharing_frequency', 'reserve_fund_percentage', 'education_fund_percentage', 'committee_bonus_percentage', 'bad_debt_reserve_percentage', 'general_reserve_percentage', 'member_dividend_percentage'].includes(key)) {
+    if (['profit_sharing_frequency', 'reserve_fund_percentage', 'education_fund_percentage', 'committee_bonus_percentage', 'bad_debt_reserve_percentage', 'general_reserve_percentage', 'member_dividend_percentage', 'enforce_bylaw_dividend_eligibility', 'dividend_cutoff_month', 'non_interest_profit_sharing'].includes(key)) {
       return 'profits';
     }
     if (['email_notifications', 'sms_notifications', 'reminder_days'].includes(key)) {

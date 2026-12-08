@@ -83,13 +83,68 @@ export interface LoanTypeOption {
   badgeColor: string;
   description?: string;
   maxMonths: number;
+  productKey?: string;
+  financingScheme?: string;
 }
+
+export const isNappsSchemeTenant = (tenant?: TenantConfig | null): boolean => {
+  if (tenant?.settings?.non_interest_school_scheme) return true;
+  if (tenant?.id?.toLowerCase() === 'napps-mcs') return true;
+  return false;
+};
 
 /**
  * Get allowed loan types for the given tenant.
  * For FMCK: Venture Loan is replaced with Investment Loan, and Educational Loan is enabled.
+ * For NAPPS Bye-Law tenants (non_interest_school_scheme): Articles 16 & 22 products.
  */
 export const getLoanTypesForTenant = (tenant?: TenantConfig | null): LoanTypeOption[] => {
+  if (isNappsSchemeTenant(tenant)) {
+    return [
+      {
+        id: 'educational',
+        label: 'Non-Interest School Project Financing (Art. 22)',
+        badgeColor: 'bg-emerald-100 text-emerald-800',
+        description: '0% interest Murabaha / Mudarabah / Ijara / Istisna school project financing',
+        maxMonths: 24,
+        productKey: 'non_interest_school_project',
+        financingScheme: 'non_interest_school_project'
+      },
+      {
+        id: 'investment',
+        label: 'School Development Loan',
+        badgeColor: 'bg-blue-100 text-blue-800',
+        description: 'School infrastructure, classrooms, equipment & expansion',
+        maxMonths: 24,
+        productKey: 'school_development'
+      },
+      {
+        id: 'venture',
+        label: 'Business Loan',
+        badgeColor: 'bg-purple-100 text-purple-800',
+        description: 'Enterprise & business working capital support',
+        maxMonths: 24,
+        productKey: 'business'
+      },
+      {
+        id: 'cash',
+        label: 'Housing / Asset Loan',
+        badgeColor: 'bg-indigo-100 text-indigo-800',
+        description: 'Housing, land, or personal asset acquisition facility',
+        maxMonths: 12,
+        productKey: 'housing_asset'
+      },
+      {
+        id: 'emergency',
+        label: 'Emergency Loan',
+        badgeColor: 'bg-amber-100 text-amber-800',
+        description: 'Urgent welfare or medical emergency assistance',
+        maxMonths: 6,
+        productKey: 'emergency'
+      }
+    ];
+  }
+
   const isFmck = isFmckTenant(tenant);
 
   if (isFmck) {
@@ -161,10 +216,20 @@ export const getLoanTypesForTenant = (tenant?: TenantConfig | null): LoanTypeOpt
 /**
  * Format loan type string for display.
  * For FMCK: both 'venture' and 'investment' display as 'Investment Loan'.
+ * For NAPPS Bye-Law tenants: map to Articles 16 & 22 product names.
  */
 export const formatLoanType = (type?: string, tenant?: TenantConfig | null): string => {
-  if (!type) return 'Cash Loan';
+  if (!type) return isNappsSchemeTenant(tenant) ? 'Housing / Asset Loan' : 'Cash Loan';
   const normType = type.toLowerCase();
+
+  if (isNappsSchemeTenant(tenant)) {
+    if (normType === 'educational') return 'Non-Interest School Project Financing (Art. 22)';
+    if (normType === 'investment') return 'School Development Loan';
+    if (normType === 'venture') return 'Business Loan';
+    if (normType === 'emergency') return 'Emergency Loan';
+    return 'Housing / Asset Loan';
+  }
+
   const isFmck = isFmckTenant(tenant);
 
   if (normType === 'venture' || normType === 'investment') {

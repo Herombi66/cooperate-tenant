@@ -232,7 +232,10 @@ export const LoansPage: React.FC = () => {
     }
   };
 
-  const canApprove = ['admin', 'super_admin', 'chairman'].includes(user?.role || '');
+  const canApprove = [
+    'admin', 'super_admin', 'chairman', 'president',
+    'treasurer', 'financial_secretary', 'secretary', 'assistant_secretary'
+  ].includes(user?.role || '');
   const canDisburse = ['admin', 'super_admin', 'chairman', 'treasurer', 'secretary'].includes(user?.role || '');
 
   const handleApprove = async (loan: Loan) => {
@@ -250,8 +253,8 @@ export const LoansPage: React.FC = () => {
     if (!Number.isFinite(amount) || amount <= 0) return toast.error('Enter a valid approved amount');
 
     try {
-      await api.post(`/loans/${loan.id}/approve`, { amount_approved: amount });
-      toast.success('Loan approved and moved to waiting disbursement');
+      const res = await api.post(`/loans/${loan.id}/approve`, { amount_approved: amount });
+      toast.success(res.data?.message || 'Loan approved and moved to waiting disbursement');
       await fetchLoans();
     } catch (err: any) {
       toast.error(err?.response?.data?.message || 'Failed to approve loan');

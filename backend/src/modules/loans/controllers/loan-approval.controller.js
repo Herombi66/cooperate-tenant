@@ -11,71 +11,10 @@ const { sequelize } = require('../../../../db/connection');
 let PDFDocument;
 try { PDFDocument = require('pdfkit'); } catch {}
 
-const approveLoan = async (req, res) => {
-    try {
-        const { id } = req.params;
-        const { reason, amount_approved } = req.body;
-        const allowedRoles = ['admin', 'super_admin', 'chairman'];
-        const { getUserRoleNames, hasPermissionForModule } = require('../../../../middleware/rbac');
-        const userRoles = await getUserRoleNames(req.user);
-        const hasStaticRole = userRoles.some(r => allowedRoles.includes(r.toLowerCase().trim().replace(/[\s-]+/g, '_')));
-        const hasDynamicPerm = await hasPermissionForModule(req.user, 'loans', 'edit') || await hasPermissionForModule(req.user, 'loan_applications', 'edit');
-        if (!hasStaticRole && !hasDynamicPerm) {
-            return res.status(403).json({ success: false, message: 'Access denied. Insufficient privileges to approve loans.' });
-        }
-        const loan = await Loan.findByPk(id);
-        if (!loan) return res.status(404).json({ success: false, message: 'Loan not found' });
-        if (!['pending', 'awaiting_admin_review'].includes(loan.status)) {
-            return res.status(400).json({ success: false, message: `Cannot approve loan in '${loan.status}' status.` });
-        }
-        const updateData = { status: 'waiting_disbursement', approved_by: req.user.id, approval_date: new Date() };
-        if (amount_approved) { updateData.amount_approved = amount_approved; }
-        else if (!loan.amount_approved) { updateData.amount_approved = loan.amount_requested; }
-        const previousStatus = loan.status;
-        await loan.update(updateData);
-        await ActivityLog.logActivity(req.user, 'approve_loan', 'loan', loan.id, `Loan #${loan.id} approved by ${req.user.role} (${req.user.name}). Reason: ${reason || 'N/A'}`, { previousStatus, newStatus: 'waiting_disbursement', reason }, req);
-        await Notification.create({ user_id: loan.user_id, type: 'loan_approved', title: 'Loan Application Approved', message: `Your loan application for ₦${parseFloat(updateData.amount_approved || loan.amount_approved).toLocaleString()} has been approved and is waiting for disbursement.`, is_read: false });
-        try {
-            const user = await User.findByPk(loan.user_id, { include: [{ model: MembershipApplication, as: 'membershipApplication' }] });
-            if (user && emailService.sendLoanApprovedEmail) { await emailService.sendLoanApprovedEmail(loan, user); }
-        } catch (e) { console.error('Failed to send approval email:', e); }
-        res.json({ success: true, message: 'Loan approved successfully', loan });
-    } catch (error) {
-        console.error('Approve loan error:', error);
-        res.status(500).json({ success: false, message: 'Server error approving loan' });
-    }
-};
+const legacyLoanController = require('../../../../controllers/loanController');
 
-const rejectLoan = async (req, res) => {
-    try {
-        const { id } = req.params;
-        const { reason } = req.body;
-        if (!reason || reason.trim() === '') { return res.status(400).json({ success: false, message: 'Rejection reason is required' }); }
-        const allowedRoles = ['admin', 'super_admin', 'chairman'];
-        const { getUserRoleNames, hasPermissionForModule } = require('../../../../middleware/rbac');
-        const userRoles = await getUserRoleNames(req.user);
-        const hasStaticRole = userRoles.some(r => allowedRoles.includes(r.toLowerCase().trim().replace(/[\s-]+/g, '_')));
-        const hasDynamicPerm = await hasPermissionForModule(req.user, 'loans', 'edit') || await hasPermissionForModule(req.user, 'loan_applications', 'edit');
-        if (!hasStaticRole && !hasDynamicPerm) { return res.status(403).json({ success: false, message: 'Access denied. Insufficient privileges to reject loans.' }); }
-        const loan = await Loan.findByPk(id);
-        if (!loan) return res.status(404).json({ success: false, message: 'Loan not found' });
-        if (['active', 'disbursed', 'completed', 'defaulted'].includes(loan.status)) {
-            return res.status(400).json({ success: false, message: `Cannot reject loan in '${loan.status}' status.` });
-        }
-        const previousStatus = loan.status;
-        await loan.update({ status: 'rejected', approved_by: req.user.id, approval_date: new Date() });
-        await ActivityLog.logActivity(req.user, 'reject_loan', 'loan', loan.id, `Loan #${loan.id} rejected. Reason: ${reason || 'N/A'}`, { previousStatus, newStatus: 'rejected', reason }, req);
-        await Notification.create({ user_id: loan.user_id, type: 'loan_rejected', title: 'Loan Application Rejected', message: `Your loan application has been rejected. ${reason ? 'Reason: ' + reason : ''}`, is_read: false });
-        try {
-            const user = await User.findByPk(loan.user_id, { include: [{ model: MembershipApplication, as: 'membershipApplication' }] });
-            if (user && emailService.sendLoanRejectedEmail) { await emailService.sendLoanRejectedEmail(loan, user, reason); }
-        } catch (e) { console.error('Failed to send rejection email:', e); }
-        res.json({ success: true, message: 'Loan rejected successfully', loan });
-    } catch (error) {
-        console.error('Reject loan error:', error);
-        res.status(500).json({ success: false, message: 'Server error rejecting loan' });
-    }
-};
+const approveLoan = legacyLoanController.approveLoan;
+const rejectLoan = legacyLoanController.rejectLoan;
 
 const reverseDisbursement = async (req, res) => {
   try {

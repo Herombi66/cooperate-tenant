@@ -46,8 +46,36 @@ const ApplyForLoan: React.FC = () => {
   const [grantorValidation, setGrantorValidation] = useState<{
     status: 'idle' | 'loading' | 'valid' | 'invalid';
     memberName?: string;
+    qualifyingSavings?: number;
     message?: string;
   }>({ status: 'idle' });
+  const minGuarantorsCount = Math.max(1, Number(tenant?.settings?.min_guarantors_count) || 1);
+  const requireCoverage = Boolean(tenant?.settings?.require_guarantor_savings_coverage);
+  const coveragePct = Number(tenant?.settings?.guarantor_savings_coverage_percent) || 100;
+  const requireNinOrBvn = Boolean(tenant?.settings?.require_nin_or_bvn_for_loan);
+
+  const [additionalGuarantors, setAdditionalGuarantors] = useState<Array<{
+    psn: string;
+    status: 'idle' | 'loading' | 'valid' | 'invalid';
+    memberName?: string;
+    qualifyingSavings?: number;
+    message?: string;
+  }>>(() => Array.from({ length: Math.max(0, minGuarantorsCount - 1) }, () => ({ psn: '', status: 'idle' })));
+
+  useEffect(() => {
+    setAdditionalGuarantors((prev) => {
+      const needed = Math.max(0, minGuarantorsCount - 1);
+      if (prev.length >= needed) return prev;
+      return [...prev, ...Array.from({ length: needed - prev.length }, () => ({ psn: '', status: 'idle' as const }))];
+    });
+  }, [minGuarantorsCount]);
+
+  const [nin, setNin] = useState<string>(user?.nin || '');
+  const [bvn, setBvn] = useState<string>(user?.bvn || '');
+  const isNappsScheme = Boolean(tenant?.settings?.non_interest_school_scheme) || tenant?.id === 'napps-mcs';
+  const [financingStructure, setFinancingStructure] = useState<string>('Murabaha');
+  const [projectCost, setProjectCost] = useState<string>('');
+
   const [formData, setFormData] = useState({
     amount: '',
     tenure: '3',
@@ -318,7 +346,59 @@ const ApplyForLoan: React.FC = () => {
         toast.error(result.message || `Invalid guarantor ${idLabel}. Please check and try again.`);
         return;
       }
-      setGrantorValidation({ status: 'valid', memberName: result.memberName, message: undefined });
+      setGrantorValidation({ status: 'valid', memberName: result.memberName, qualifyingSavings: result.qualifyingSavings, message: undefined });
+
+      let totalGSavings = Number(result.qualifyingSavings) || 0;
+      const updatedAdditional = [...additionalGuarantors];
+      for (let idx = 0; idx < updatedAdditional.length; idx++) {
+        const g = updatedAdditional[idx];
+        const gPsn = g.psn.trim();
+        if (!gPsn) {
+          if (idx < minGuarantorsCount - 1) {
+            toast.error(`Please enter Guarantor #${idx + 2} ${idLabel}.`);
+            return;
+          }
+          continue;
+        }
+        if (gPsn.toLowerCase() === formData.grantorPsn.trim().toLowerCase()) {
+          toast.error('Please select distinct guarantors.');
+          return;
+        }
+        const gRes = await validateGrantor(gPsn);
+        if (!gRes.isValid) {
+          updatedAdditional[idx] = { ...g, status: 'invalid', message: gRes.message };
+          setAdditionalGuarantors(updatedAdditional);
+          toast.error(gRes.message || `Invalid Guarantor #${idx + 2} ${idLabel}`);
+          return;
+        }
+        updatedAdditional[idx] = {
+          ...g,
+          status: 'valid',
+          memberName: gRes.memberName,
+          qualifyingSavings: gRes.qualifyingSavings,
+          message: undefined
+        };
+        totalGSavings += Number(gRes.qualifyingSavings) || 0;
+      }
+      setAdditionalGuarantors(updatedAdditional);
+
+      if (requireCoverage && loanType !== 'emergency') {
+        const reqAmount = parseFloat(formData.amount) || 0;
+        const requiredCoverage = (reqAmount * coveragePct) / 100;
+        if (totalGSavings < requiredCoverage) {
+          toast.error(`Combined guarantor savings (₦${totalGSavings.toLocaleString()}) are less than the required ₦${requiredCoverage.toLocaleString()}. Add another guarantor or reduce the loan amount.`);
+          return;
+        }
+      }
+
+      if (requireNinOrBvn) {
+        const hasNin = /^\d{11}$/.test(nin.trim());
+        const hasBvn = /^\d{11}$/.test(bvn.trim());
+        if (!hasNin && !hasBvn) {
+          toast.error('Please enter a valid 11-digit National ID (NIN) or BVN.');
+          return;
+        }
+      }
     }
 
     setStep((prev) => (prev < 4 ? ((prev + 1) as 1 | 2 | 3 | 4) : prev));
@@ -377,7 +457,7 @@ const ApplyForLoan: React.FC = () => {
     }));
   };
 
-  const validateGrantor = async (psn: string): Promise<{isValid: boolean, memberName?: string, memberId?: number, message?: string}> => {
+  const validateGrantor = async (psn: string): Promise<{isValid: boolean, memberName?: string, memberId?: number, qualifyingSavings?: number, message?: string}> => {
     try {
       // Check if grantor PSN exists and is valid
       const response = await api.get('/members/validate-grantor', {
@@ -388,7 +468,8 @@ const ApplyForLoan: React.FC = () => {
         return {
           isValid: true,
           memberName: response.data.member.name,
-          memberId: response.data.member.id
+          memberId: response.data.member.id,
+          qualifyingSavings: Number(response.data.member.qualifying_savings) || 0
         };
       }
 
@@ -502,15 +583,38 @@ const ApplyForLoan: React.FC = () => {
     try {
       toast.loading('Submitting loan application...');
 
+      const allGuarantorPsns = [
+        formData.grantorPsn.trim(),
+        ...additionalGuarantors.map((g) => g.psn.trim()).filter(Boolean)
+      ].filter(Boolean);
+
       const payload = new FormData();
       payload.append('loan_type', loanType);
       payload.append('amount_requested', amount.toString());
       payload.append('repayment_period_months', tenure.toString());
       payload.append('purpose', formData.purpose.trim());
       payload.append('guarantor_psn', formData.grantorPsn.trim());
-      payload.append('guarantor_name', grantorValidation.memberName || 'Cooperative Member');
+      payload.append('guarantor_psns', JSON.stringify(allGuarantorPsns));
+      const allGuarantorNames = [
+        grantorValidation.memberName,
+        ...additionalGuarantors.map((g) => g.memberName).filter(Boolean)
+      ].filter(Boolean);
+      payload.append('guarantor_name', allGuarantorNames.join(', ') || 'Cooperative Member');
       payload.append('guarantor_phone', '000-000-0000');
       payload.append('guarantor_relationship', 'Cooperative Member');
+      if (nin.trim()) payload.append('nin', nin.trim());
+      if (bvn.trim()) payload.append('bvn', bvn.trim());
+      if (isNappsScheme) {
+        const selectedOption = loanTypes.find((lt) => lt.id === loanType);
+        if (selectedOption?.productKey) {
+          payload.append('napps_loan_product', selectedOption.productKey);
+        }
+        if (loanType === 'educational') {
+          payload.append('financing_scheme', 'non_interest_school_project');
+          payload.append('financing_structure', financingStructure);
+          if (projectCost.trim()) payload.append('project_cost', projectCost.trim());
+        }
+      }
       payload.append(
         'notes',
         `Grantor PSN: ${formData.grantorPsn.trim()} | Member: ${grantorValidation.memberName} | Monthly Payment: ₦${Math.round(monthlyPayment).toLocaleString()}`
@@ -831,7 +935,7 @@ const ApplyForLoan: React.FC = () => {
                 <div className="space-y-6" aria-label="Step 1: Loan details">
                   <div>
                     <label className="block text-sm font-medium text-gray-700 mb-3">Loan Type *</label>
-                    <div className={`grid grid-cols-1 sm:grid-cols-2 md:grid-cols-${Math.min(loanTypes.length, 4)} gap-4`}>
+                    <div className={`grid grid-cols-1 sm:grid-cols-2 ${loanTypes.length >= 5 ? 'lg:grid-cols-3' : 'md:grid-cols-' + Math.min(loanTypes.length, 4)} gap-4`}>
                       {loanTypes.map((lt) => {
                         const isSelected = loanType === lt.id;
                         const limit = getMaxLoanForType(lt.id as LoanType);
@@ -862,6 +966,55 @@ const ApplyForLoan: React.FC = () => {
                       })}
                     </div>
                   </div>
+
+                  {isNappsScheme && loanType === 'educational' && (
+                    <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 space-y-4">
+                      <div className="flex items-center justify-between">
+                        <div>
+                          <h4 className="text-sm font-semibold text-emerald-900">
+                            Article 22 — Non-Interest School Project Financing Scheme
+                          </h4>
+                          <p className="text-xs text-emerald-700 mt-0.5">
+                            0% conventional interest; managed under Sharia-compliant financing principles separate from conventional loan pools.
+                          </p>
+                        </div>
+                        <span className="px-2.5 py-1 text-xs font-semibold rounded-full bg-emerald-100 text-emerald-800">
+                          0% Interest
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        <div>
+                          <label className="block text-xs font-medium text-emerald-900 mb-1">
+                            Financing Structure (Art. 22) *
+                          </label>
+                          <select
+                            value={financingStructure}
+                            onChange={(e) => setFinancingStructure(e.target.value)}
+                            className="w-full border border-emerald-300 bg-white rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-emerald-500"
+                          >
+                            <option value="Murabaha">Murabaha (Cost-Plus Asset Financing)</option>
+                            <option value="Mudarabah">Mudarabah (Profit-Sharing Partnership)</option>
+                            <option value="Musharakah">Musharakah (Joint Venture)</option>
+                            <option value="Ijara">Ijara (Equipment / Facility Leasing)</option>
+                            <option value="Istisna">Istisna (School Construction / Manufacturing)</option>
+                          </select>
+                        </div>
+                        <div>
+                          <label className="block text-xs font-medium text-emerald-900 mb-1">
+                            Estimated Total Project Cost ({curSymbol})
+                          </label>
+                          <input
+                            type="number"
+                            min="1000"
+                            value={projectCost}
+                            onChange={(e) => setProjectCost(e.target.value)}
+                            placeholder="e.g. 500000"
+                            className="w-full border border-emerald-300 bg-white rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-emerald-500"
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  )}
 
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                     <div>
@@ -931,7 +1084,9 @@ const ApplyForLoan: React.FC = () => {
               {step === 2 && (
                 <div className="space-y-6" aria-label="Step 2: Purpose and grantor">
                   <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-1">Grantor {idLabel} *</label>
+                    <label className="block text-sm font-medium text-gray-700 mb-1">
+                      {minGuarantorsCount > 1 ? `Guarantor #1 ${idLabel} *` : `Grantor ${idLabel} *`}
+                    </label>
                     <input
                       type="text"
                       required
@@ -946,13 +1101,13 @@ const ApplyForLoan: React.FC = () => {
                           setGrantorValidation({ status: 'invalid', message: result.message || `Invalid guarantor ${idLabel}. Please check and try again.` });
                           return;
                         }
-                        setGrantorValidation({ status: 'valid', memberName: result.memberName, message: undefined });
+                        setGrantorValidation({ status: 'valid', memberName: result.memberName, qualifyingSavings: result.qualifyingSavings, message: undefined });
                       }}
                       className={[
                         'w-full border rounded-lg px-3 py-2 focus:ring-2 focus:ring-primary-500 focus:border-transparent',
                         showValidation && (!formData.grantorPsn || formData.grantorPsn.trim().length < 3) ? 'border-red-300' : 'border-gray-300'
                       ].join(' ')}
-                      placeholder={`Enter grantor's ${idLabel}`}
+                      placeholder={`Enter guarantor's ${idLabel}`}
                       aria-invalid={showValidation && (!formData.grantorPsn || formData.grantorPsn.trim().length < 3)}
                     />
                     <p className="text-sm text-gray-500 mt-1">{idLabel} of the cooperative member who will guarantee your loan.</p>
@@ -963,10 +1118,133 @@ const ApplyForLoan: React.FC = () => {
                       <p className="mt-1 text-sm text-gray-600">Validating guarantor {idLabel}…</p>
                     )}
                     {grantorValidation.status === 'valid' && (
-                      <p className="mt-1 text-sm text-green-700">Guarantor found: {grantorValidation.memberName || 'Cooperative member'}</p>
+                      <p className="mt-1 text-sm text-green-700">
+                        Guarantor found: {grantorValidation.memberName || 'Cooperative member'}
+                        {typeof grantorValidation.qualifyingSavings === 'number' && (
+                          <span className="ml-2 font-semibold">(Qualifying Savings: ₦{grantorValidation.qualifyingSavings.toLocaleString()})</span>
+                        )}
+                      </p>
                     )}
                     {grantorValidation.status === 'invalid' && (
                       <p className="mt-1 text-sm text-red-600">{grantorValidation.message || `Invalid guarantor ${idLabel}. Please check and try again.`}</p>
+                    )}
+                  </div>
+
+                  {/* Additional Guarantors (e.g. 2nd guarantor or extra guarantors for savings coverage) */}
+                  {additionalGuarantors.map((g, idx) => (
+                    <div key={idx} className="p-4 rounded-xl bg-gray-50 border border-gray-200 space-y-2">
+                      <div className="flex items-center justify-between">
+                        <label className="block text-sm font-medium text-gray-700">
+                          Guarantor #{idx + 2} {idLabel} {idx < minGuarantorsCount - 1 ? '*' : '(Optional)'}
+                        </label>
+                        {idx >= minGuarantorsCount - 1 && (
+                          <button
+                            type="button"
+                            onClick={() => setAdditionalGuarantors((prev) => prev.filter((_, i) => i !== idx))}
+                            className="text-xs text-red-600 hover:underline"
+                          >
+                            Remove
+                          </button>
+                        )}
+                      </div>
+                      <input
+                        type="text"
+                        required={idx < minGuarantorsCount - 1}
+                        value={g.psn}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setAdditionalGuarantors((prev) =>
+                            prev.map((item, i) => (i === idx ? { ...item, psn: val, status: 'idle' } : item))
+                          );
+                        }}
+                        onBlur={async () => {
+                          const psn = g.psn.trim();
+                          if (!psn || psn.length < 3) return;
+                          setAdditionalGuarantors((prev) =>
+                            prev.map((item, i) => (i === idx ? { ...item, status: 'loading' } : item))
+                          );
+                          const res = await validateGrantor(psn);
+                          setAdditionalGuarantors((prev) =>
+                            prev.map((item, i) =>
+                              i === idx
+                                ? res.isValid
+                                  ? { ...item, status: 'valid', memberName: res.memberName, qualifyingSavings: res.qualifyingSavings, message: undefined }
+                                  : { ...item, status: 'invalid', message: res.message }
+                                : item
+                            )
+                          );
+                        }}
+                        className="w-full border border-gray-300 rounded-lg px-3 py-2 bg-white focus:ring-2 focus:ring-primary-500 focus:border-transparent"
+                        placeholder={`Enter Guarantor #${idx + 2} ${idLabel}`}
+                      />
+                      {g.status === 'loading' && <p className="text-xs text-gray-600">Validating…</p>}
+                      {g.status === 'valid' && (
+                        <p className="text-xs text-green-700">
+                          Guarantor found: {g.memberName}
+                          {typeof g.qualifyingSavings === 'number' && (
+                            <span className="ml-2 font-semibold">(Qualifying Savings: ₦{g.qualifyingSavings.toLocaleString()})</span>
+                          )}
+                        </p>
+                      )}
+                      {g.status === 'invalid' && <p className="text-xs text-red-600">{g.message || 'Invalid guarantor'}</p>}
+                    </div>
+                  ))}
+
+                  <div className="flex items-center justify-between">
+                    <button
+                      type="button"
+                      onClick={() => setAdditionalGuarantors((prev) => [...prev, { psn: '', status: 'idle' }])}
+                      className="text-xs font-semibold text-primary-600 hover:underline"
+                    >
+                      + Add Another Guarantor
+                    </button>
+
+                    {requireCoverage && loanType !== 'emergency' && (() => {
+                      const totalGSavings =
+                        (grantorValidation.status === 'valid' ? (grantorValidation.qualifyingSavings || 0) : 0) +
+                        additionalGuarantors.reduce((sum, g) => sum + (g.status === 'valid' ? (g.qualifyingSavings || 0) : 0), 0);
+                      const reqCoverage = ((parseFloat(formData.amount) || 0) * coveragePct) / 100;
+                      const ok = totalGSavings >= reqCoverage;
+                      return (
+                        <div className={`text-xs font-semibold px-3 py-1.5 rounded-lg border ${ok ? 'bg-green-50 border-green-200 text-green-800' : 'bg-amber-50 border-amber-200 text-amber-800'}`}>
+                          Accumulated Guarantor Savings: ₦{totalGSavings.toLocaleString()} / Required ({coveragePct}%): ₦{reqCoverage.toLocaleString()}
+                        </div>
+                      );
+                    })()}
+                  </div>
+
+                  {/* National ID (NIN) or BVN */}
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4 p-4 rounded-xl bg-gray-50 border border-gray-200">
+                    <div>
+                      <label className="block text-sm font-medium text-gray-700 mb-1">
+                        National ID (NIN) {requireNinOrBvn ? '*' : '(Optional)'}
+                      </label>
+                      <input
+                        type="text"
+                        maxLength={11}
+                        value={nin}
+                        onChange={(e) => setNin(e.target.value.replace(/\D/g, ''))}
+                        className="w-full border border-gray-300 rounded-lg px-3 py-2 bg-white font-mono text-sm"
+                        placeholder="11-digit NIN"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-sm font-medium text-gray-700 mb-1">
+                        Bank Verification Number (BVN) {requireNinOrBvn ? '(or NIN above)' : '(Optional)'}
+                      </label>
+                      <input
+                        type="text"
+                        maxLength={11}
+                        value={bvn}
+                        onChange={(e) => setBvn(e.target.value.replace(/\D/g, ''))}
+                        className="w-full border border-gray-300 rounded-lg px-3 py-2 bg-white font-mono text-sm"
+                        placeholder="11-digit BVN"
+                      />
+                    </div>
+                    {requireNinOrBvn && (
+                      <p className="md:col-span-2 text-xs text-gray-500">
+                        At least one valid 11-digit National ID (NIN) or BVN is required for loan applications.
+                      </p>
                     )}
                   </div>
 
@@ -1109,7 +1387,28 @@ const ApplyForLoan: React.FC = () => {
                       <div className="flex justify-between gap-2"><span className="text-gray-600">Loan type</span><span className="font-medium text-gray-900">{formatLoanType(loanType)}</span></div>
                       <div className="flex justify-between gap-2"><span className="text-gray-600">Tenure</span><span className="font-medium text-gray-900">{formData.tenure} months</span></div>
                       <div className="flex justify-between gap-2 sm:col-span-2"><span className="text-gray-600">Amount</span><span className="font-medium text-gray-900">₦{parseFloat(formData.amount || '0').toLocaleString()}</span></div>
-                      <div className="flex justify-between gap-2 sm:col-span-2"><span className="text-gray-600">Grantor {idLabel}</span><span className="font-medium text-gray-900">{formData.grantorPsn || '-'}</span></div>
+                      <div className="sm:col-span-2">
+                        <div className="text-gray-600 mb-1">Guarantors ({[formData.grantorPsn, ...additionalGuarantors.map((g) => g.psn)].filter((p) => p && p.trim()).length})</div>
+                        <div className="space-y-1">
+                          {formData.grantorPsn && (
+                            <div className="flex justify-between gap-2 text-sm">
+                              <span className="font-medium text-gray-900">1. {formData.grantorPsn}</span>
+                              <span className="text-gray-600">{grantorValidation.memberName || 'Verified Member'}</span>
+                            </div>
+                          )}
+                          {additionalGuarantors.map((g, idx) =>
+                            g.psn.trim() ? (
+                              <div key={idx} className="flex justify-between gap-2 text-sm">
+                                <span className="font-medium text-gray-900">{idx + 2}. {g.psn.trim()}</span>
+                                <span className="text-gray-600">{g.memberName || 'Verified Member'}</span>
+                              </div>
+                            ) : null
+                          )}
+                          {!formData.grantorPsn && additionalGuarantors.every((g) => !g.psn.trim()) && (
+                            <span className="text-gray-500">-</span>
+                          )}
+                        </div>
+                      </div>
                       <div className="sm:col-span-2">
                         <div className="text-gray-600">Purpose</div>
                         <div className="mt-1 text-gray-900">{formData.purpose || '-'}</div>

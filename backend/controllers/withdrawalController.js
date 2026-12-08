@@ -25,9 +25,14 @@ const getEligibility = async (req, res) => {
     // 0. Check minimum membership months if configured
     const lockMonths = parseInt(req.tenantSettings?.savings_withdrawal_lock_months ?? 6, 10);
     if (lockMonths > 0) {
-      const membership = await MembershipApplication.findOne({
-        where: { user_id, status: 'approved' }
+      const authUser = await User.findByPk(user_id, {
+        attributes: ['id', 'membership_application_id']
       });
+      const membership = authUser?.membership_application_id
+        ? await MembershipApplication.findOne({
+            where: { id: authUser.membership_application_id, status: 'approved' }
+          })
+        : null;
       if (membership && membership.created_at) {
         const joinDate = new Date(membership.created_at);
         const monthsDiff = (new Date().getFullYear() - joinDate.getFullYear()) * 12 + (new Date().getMonth() - joinDate.getMonth());

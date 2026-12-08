@@ -103,6 +103,22 @@ export const SettingsPage: React.FC = () => {
     max_active_loans_per_member: 2,
     require_guarantors: true,
     min_guarantors_count: 2,
+    enable_multi_stage_loan_approval: false,
+    require_distinct_loan_approvers: true,
+    loan_approval_stages: [
+      {
+        stage: 1,
+        label: 'Credit & Loans Committee / Treasurer Review',
+        roles: ['treasurer', 'financial_secretary', 'secretary'],
+        user_ids: []
+      },
+      {
+        stage: 2,
+        label: 'Management Committee / Chairman Final Approval',
+        roles: ['chairman', 'president', 'admin', 'super_admin'],
+        user_ids: []
+      }
+    ],
 
     // 8. Investment rules
     minimum_investment: 5000,
@@ -1238,6 +1254,113 @@ export const SettingsPage: React.FC = () => {
               <p className="text-sm text-gray-500">Rules governing regular monthly savings, target savings, voluntary deposits, and withdrawals</p>
             </div>
 
+            {/* Contribution Mode & Bank Account Refresh Notice */}
+            <div className="p-5 bg-emerald-50/70 rounded-xl border border-emerald-200 space-y-5">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-sm font-semibold text-gray-800 mb-1">
+                    Contribution Collection Mode
+                  </label>
+                  <select
+                    value={settings.contribution_mode || 'deduct_at_source'}
+                    onChange={(e) => handleSettingChange('contribution_mode', e.target.value)}
+                    className="w-full px-3.5 py-2.5 border border-gray-300 rounded-lg text-sm bg-white"
+                  >
+                    <option value="deduct_at_source">Deducted at Source (Admin Bulk Upload)</option>
+                    <option value="member_self_upload">Member Self-Upload (Monthly Receipt Verification)</option>
+                    <option value="both">Both (Admin Upload + Member Self-Upload)</option>
+                  </select>
+                  <span className="text-xs text-gray-500 mt-1 block">
+                    Choose whether members upload their own monthly savings & receipts or if admin uploads via payroll deductions.
+                  </span>
+                </div>
+
+                <div className="flex items-center justify-between p-3.5 bg-white rounded-lg border border-gray-200">
+                  <div>
+                    <div className="text-sm font-semibold text-gray-800">Show Bank Account Notice on Page Refresh</div>
+                    <div className="text-xs text-gray-500">Displays official bank account details for a few seconds on every page load</div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={Boolean(settings.bank_account_notice?.enabled)}
+                    onChange={(e) =>
+                      handleSettingChange('bank_account_notice', {
+                        ...(settings.bank_account_notice || { bank_name: '', account_number: '', account_name: '', display_seconds: 8 }),
+                        enabled: e.target.checked
+                      })
+                    }
+                    className="h-5 w-5 rounded text-emerald-600"
+                  />
+                </div>
+              </div>
+
+              {settings.bank_account_notice?.enabled && (
+                <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 pt-2 border-t border-emerald-200">
+                  <div>
+                    <label className="block text-xs font-semibold text-gray-700 mb-1">Bank Name</label>
+                    <input
+                      type="text"
+                      value={settings.bank_account_notice?.bank_name || ''}
+                      onChange={(e) =>
+                        handleSettingChange('bank_account_notice', {
+                          ...(settings.bank_account_notice || { enabled: true, account_number: '', account_name: '', display_seconds: 8 }),
+                          bank_name: e.target.value
+                        })
+                      }
+                      placeholder="e.g. ZENITH BANK"
+                      className="w-full px-3 py-2 border border-gray-300 rounded-lg text-xs bg-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-gray-700 mb-1">Account Number</label>
+                    <input
+                      type="text"
+                      value={settings.bank_account_notice?.account_number || ''}
+                      onChange={(e) =>
+                        handleSettingChange('bank_account_notice', {
+                          ...(settings.bank_account_notice || { enabled: true, bank_name: '', account_name: '', display_seconds: 8 }),
+                          account_number: e.target.value
+                        })
+                      }
+                      placeholder="e.g. 1313473598"
+                      className="w-full px-3 py-2 border border-gray-300 rounded-lg text-xs font-mono bg-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-gray-700 mb-1">Account Name</label>
+                    <input
+                      type="text"
+                      value={settings.bank_account_notice?.account_name || ''}
+                      onChange={(e) =>
+                        handleSettingChange('bank_account_notice', {
+                          ...(settings.bank_account_notice || { enabled: true, bank_name: '', account_number: '', display_seconds: 8 }),
+                          account_name: e.target.value
+                        })
+                      }
+                      placeholder="e.g. NAPPS MCS"
+                      className="w-full px-3 py-2 border border-gray-300 rounded-lg text-xs bg-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-gray-700 mb-1">Display Seconds</label>
+                    <input
+                      type="number"
+                      min="3"
+                      max="60"
+                      value={settings.bank_account_notice?.display_seconds ?? 8}
+                      onChange={(e) =>
+                        handleSettingChange('bank_account_notice', {
+                          ...(settings.bank_account_notice || { enabled: true, bank_name: '', account_number: '', account_name: '' }),
+                          display_seconds: parseInt(e.target.value) || 8
+                        })
+                      }
+                      className="w-full px-3 py-2 border border-gray-300 rounded-lg text-xs bg-white"
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
+
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
               <div className="space-y-1.5">
                 <label className="block text-sm font-semibold text-gray-800">
@@ -1504,6 +1627,203 @@ export const SettingsPage: React.FC = () => {
                     <div className="w-11 h-6 bg-gray-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-indigo-600"></div>
                   </label>
                 </div>
+              </div>
+
+              {/* Combined Guarantor Savings Coverage & Loan KYC */}
+              <div className="md:col-span-2 p-5 bg-emerald-50/70 rounded-xl border border-emerald-200 space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <h4 className="text-sm font-semibold text-gray-900">Require Combined Guarantor Savings Coverage</h4>
+                    <p className="text-xs text-gray-600">Accumulated qualifying savings of all guarantors must cover the requested loan percentage</p>
+                  </div>
+                  <div className="flex items-center gap-3">
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-xs text-gray-700 font-medium">Coverage %:</span>
+                      <input
+                        type="number"
+                        min="10"
+                        max="300"
+                        disabled={!settings.require_guarantor_savings_coverage}
+                        value={settings.guarantor_savings_coverage_percent ?? 100}
+                        onChange={(e) => handleSettingChange('guarantor_savings_coverage_percent', parseInt(e.target.value) || 100)}
+                        className="w-20 px-2.5 py-1 text-xs border border-gray-300 rounded-lg text-center bg-white"
+                      />
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={Boolean(settings.require_guarantor_savings_coverage)}
+                      onChange={(e) => handleSettingChange('require_guarantor_savings_coverage', e.target.checked)}
+                      className="h-5 w-5 rounded text-emerald-600"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-3 border-t border-emerald-200">
+                  <label className="flex items-center justify-between p-3 bg-white rounded-lg border border-gray-200 text-xs">
+                    <span className="font-semibold text-gray-800">Require National ID (NIN) or BVN on Loan Application</span>
+                    <input
+                      type="checkbox"
+                      checked={Boolean(settings.require_nin_or_bvn_for_loan)}
+                      onChange={(e) => handleSettingChange('require_nin_or_bvn_for_loan', e.target.checked)}
+                      className="h-4 w-4 rounded text-emerald-600"
+                    />
+                  </label>
+                  <label className="flex items-center justify-between p-3 bg-white rounded-lg border border-gray-200 text-xs">
+                    <span className="font-semibold text-gray-800">Art. 22.12: Cap Active Guarantor&apos;s Own Loan at 50% Savings</span>
+                    <input
+                      type="checkbox"
+                      checked={Boolean(settings.enforce_guarantor_half_savings_cap)}
+                      onChange={(e) => handleSettingChange('enforce_guarantor_half_savings_cap', e.target.checked)}
+                      className="h-4 w-4 rounded text-emerald-600"
+                    />
+                  </label>
+                </div>
+              </div>
+
+              {/* Multi-Executive Loan Approval Chain (Bye-Law Art. 19 & 36) */}
+              <div className="md:col-span-2 p-5 bg-indigo-50/70 rounded-xl border border-indigo-200 space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <h4 className="text-sm font-semibold text-gray-900">
+                      Multi-Executive Loan Approval Chain (Art. 19 &amp; 36)
+                    </h4>
+                    <p className="text-xs text-gray-600">
+                      Require sequential sign-off from configured executive stages (e.g. Credit &amp; Loans Committee + Management Committee / Chairman) before disbursement.
+                    </p>
+                  </div>
+                  <label className="relative inline-flex items-center cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(settings.enable_multi_stage_loan_approval)}
+                      onChange={(e) => handleSettingChange('enable_multi_stage_loan_approval', e.target.checked)}
+                      className="sr-only peer"
+                    />
+                    <div className="w-11 h-6 bg-gray-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-indigo-600"></div>
+                  </label>
+                </div>
+
+                {Boolean(settings.enable_multi_stage_loan_approval) && (
+                  <div className="space-y-4 pt-3 border-t border-indigo-200">
+                    <label className="flex items-center justify-between p-3 bg-white rounded-lg border border-gray-200 text-xs">
+                      <span className="font-semibold text-gray-800">
+                        Require Different Executives Per Stage (no single executive can approve multiple stages)
+                      </span>
+                      <input
+                        type="checkbox"
+                        checked={settings.require_distinct_loan_approvers ?? true}
+                        onChange={(e) => handleSettingChange('require_distinct_loan_approvers', e.target.checked)}
+                        className="h-4 w-4 rounded text-indigo-600"
+                      />
+                    </label>
+
+                    <div className="space-y-3">
+                      {(settings.loan_approval_stages || []).map((stageObj, sIdx) => {
+                        const availableRoles = [
+                          { id: 'treasurer', label: 'Treasurer' },
+                          { id: 'financial_secretary', label: 'Financial Secretary' },
+                          { id: 'secretary', label: 'Secretary' },
+                          { id: 'assistant_secretary', label: 'Asst. Secretary' },
+                          { id: 'chairman', label: 'Chairman' },
+                          { id: 'president', label: 'President' },
+                          { id: 'admin', label: 'Admin' },
+                          { id: 'super_admin', label: 'Super Admin' }
+                        ];
+                        return (
+                          <div key={sIdx} className="p-4 bg-white rounded-xl border border-indigo-200 space-y-3">
+                            <div className="flex items-center justify-between gap-3">
+                              <div className="flex items-center gap-2 flex-1">
+                                <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-indigo-100 text-indigo-800">
+                                  Stage {sIdx + 1}
+                                </span>
+                                <input
+                                  type="text"
+                                  value={stageObj.label}
+                                  onChange={(e) => {
+                                    const next = [...(settings.loan_approval_stages || [])];
+                                    next[sIdx] = { ...next[sIdx], stage: sIdx + 1, label: e.target.value };
+                                    handleSettingChange('loan_approval_stages', next);
+                                  }}
+                                  placeholder="Stage Name"
+                                  className="flex-1 px-3 py-1.5 text-sm border border-gray-300 rounded-lg"
+                                />
+                              </div>
+                              {(settings.loan_approval_stages || []).length > 1 && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const next = (settings.loan_approval_stages || [])
+                                      .filter((_, i) => i !== sIdx)
+                                      .map((st, i) => ({ ...st, stage: i + 1 }));
+                                    handleSettingChange('loan_approval_stages', next);
+                                  }}
+                                  className="text-xs text-red-600 hover:text-red-700 font-medium px-2 py-1"
+                                >
+                                  Remove
+                                </button>
+                              )}
+                            </div>
+
+                            <div>
+                              <div className="text-xs font-medium text-gray-700 mb-1.5">Authorized Executive Roles</div>
+                              <div className="flex flex-wrap gap-2">
+                                {availableRoles.map((r) => {
+                                  const checked = (stageObj.roles || []).includes(r.id);
+                                  return (
+                                    <label
+                                      key={r.id}
+                                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs cursor-pointer ${
+                                        checked
+                                          ? 'bg-indigo-50 border-indigo-300 text-indigo-800 font-medium'
+                                          : 'bg-gray-50 border-gray-200 text-gray-600'
+                                      }`}
+                                    >
+                                      <input
+                                        type="checkbox"
+                                        checked={checked}
+                                        onChange={(e) => {
+                                          const next = [...(settings.loan_approval_stages || [])];
+                                          const prevRoles = next[sIdx].roles || [];
+                                          next[sIdx] = {
+                                            ...next[sIdx],
+                                            roles: e.target.checked
+                                              ? [...prevRoles, r.id]
+                                              : prevRoles.filter((x) => x !== r.id)
+                                          };
+                                          handleSettingChange('loan_approval_stages', next);
+                                        }}
+                                        className="h-3.5 w-3.5 rounded text-indigo-600"
+                                      />
+                                      {r.label}
+                                    </label>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })}
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const prev = settings.loan_approval_stages || [];
+                          handleSettingChange('loan_approval_stages', [
+                            ...prev,
+                            {
+                              stage: prev.length + 1,
+                              label: `Executive Stage ${prev.length + 1}`,
+                              roles: ['admin'],
+                              user_ids: []
+                            }
+                          ]);
+                        }}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-indigo-300 text-indigo-700 bg-white hover:bg-indigo-50"
+                      >
+                        + Add Executive Stage
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
           </div>
@@ -2909,7 +3229,68 @@ export const SettingsPage: React.FC = () => {
                 <Briefcase className="w-5 h-5 text-primary-600" />
                 Member Custom Profile Fields
               </h2>
-              <p className="text-sm text-gray-500">Add dynamic registration fields specific to your cooperative members</p>
+              <p className="text-sm text-gray-500">Configure standard registration fields (show/remove, rename, required) and add custom dynamic fields</p>
+            </div>
+
+            {/* Standard Registration Fields Configuration */}
+            <div className="p-4 bg-white rounded-xl border border-gray-200 space-y-3">
+              <div>
+                <h3 className="text-sm font-bold text-gray-800">Standard Registration Form Fields</h3>
+                <p className="text-xs text-gray-500">Uncheck "Show" to remove any default input from your member registration form, or customize its label.</p>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {[
+                  { key: 'psn', defaultLabel: 'PSN / Member ID' },
+                  { key: 'dateOfBirth', defaultLabel: 'Date of Birth' },
+                  { key: 'gender', defaultLabel: 'Gender' },
+                  { key: 'address', defaultLabel: 'Home Address' },
+                  { key: 'facilityName', defaultLabel: 'School Name' },
+                  { key: 'position', defaultLabel: 'Position / Title' },
+                  { key: 'yearsOfExperience', defaultLabel: 'Years of Experience' },
+                  { key: 'monthlyIncome', defaultLabel: 'Monthly Income Range' },
+                  { key: 'facilityAddress', defaultLabel: 'School Address' },
+                  { key: 'initialSavings', defaultLabel: 'Initial Monthly Savings (₦)' },
+                  { key: 'initialInvestment', defaultLabel: 'Initial Monthly Investment (₦)' }
+                ].map(({ key, defaultLabel }) => {
+                  const cfg = settings.registration_form_config?.[key] || { visible: true, required: true, label: '' };
+                  const updateFieldCfg = (patch: Partial<{ visible: boolean; required: boolean; label: string }>) => {
+                    handleSettingChange('registration_form_config', {
+                      ...(settings.registration_form_config || {}),
+                      [key]: { ...cfg, ...patch }
+                    });
+                  };
+                  return (
+                    <div key={key} className="flex items-center gap-2 p-2.5 rounded-lg border border-gray-200 bg-gray-50/60">
+                      <label className="flex items-center gap-1.5 text-xs font-medium text-gray-700 shrink-0">
+                        <input
+                          type="checkbox"
+                          checked={cfg.visible !== false}
+                          onChange={(e) => updateFieldCfg({ visible: e.target.checked })}
+                          className="rounded text-primary-600"
+                        />
+                        Show
+                      </label>
+                      <input
+                        type="text"
+                        value={cfg.label || ''}
+                        placeholder={defaultLabel}
+                        onChange={(e) => updateFieldCfg({ label: e.target.value })}
+                        className="flex-1 min-w-0 px-2.5 py-1.5 border border-gray-300 rounded text-xs bg-white"
+                      />
+                      <label className="flex items-center gap-1 text-xs text-gray-600 shrink-0">
+                        <input
+                          type="checkbox"
+                          checked={cfg.required !== false}
+                          disabled={cfg.visible === false}
+                          onChange={(e) => updateFieldCfg({ required: e.target.checked })}
+                          className="rounded text-primary-600"
+                        />
+                        Req
+                      </label>
+                    </div>
+                  );
+                })}
+              </div>
             </div>
 
             {/* Add Field Form */}

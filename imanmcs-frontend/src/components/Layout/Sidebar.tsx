@@ -274,7 +274,16 @@ export const Sidebar: React.FC = () => {
     }
   }
 
+  const requiresProfileFinish = Boolean(
+    isMember &&
+    tenant?.settings?.require_profile_completion &&
+    user?.profileCompleted === false
+  );
+
   const items = rawItems.filter(i => {
+    if (requiresProfileFinish) {
+      return i.href === '/profile';
+    }
     // For ordinary members, strictly allow only personal self-service routes
     if (isMember) {
       const allowedMemberHrefs = new Set([

@@ -9,7 +9,10 @@ const {
   createContributionByPsn,
   bulkUploadContributions,
   getFeeDeductions,
-  upload
+  upload,
+  memberUploadContribution,
+  approveContribution,
+  rejectContribution
 } = require('../controllers/contributionController');
 const {
   submitIncreaseRequest,
@@ -166,6 +169,15 @@ router.post('/bulk-upload',
   authorizeRole(['admin', 'super_admin', 'chairman', 'treasurer', 'financial_secretary', 'secretary', 'assistant_secretary', 'manager', 'operator']),
   bulkUploadContributions
 );
+
+// POST /contributions/member-upload - Member self-uploads monthly savings & receipt
+router.post('/member-upload', authenticateToken, upload.single('receipt'), memberUploadContribution);
+
+// PUT /contributions/:id/approve - Admin/Treasurer approves pending member contribution
+router.put('/:id/approve', authenticateToken, authorizeRole(['admin', 'super_admin', 'treasurer', 'financial_secretary']), approveContribution);
+
+// PUT /contributions/:id/reject - Admin/Treasurer rejects pending member contribution
+router.put('/:id/reject', authenticateToken, authorizeRole(['admin', 'super_admin', 'treasurer', 'financial_secretary']), rejectContribution);
 
 // PUT /contributions/:id - Update contribution
 router.put('/:id', authenticateToken, authorizeRole(['admin', 'super_admin', 'treasurer', 'financial_secretary']), updateContribution);

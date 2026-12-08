@@ -85,6 +85,16 @@ export const PlatformAdminDashboard: React.FC = () => {
       email: '',
       phone: '',
       password: ''
+    },
+    settings: {
+      contribution_mode: 'deduct_at_source' as 'deduct_at_source' | 'member_self_upload' | 'both',
+      bank_account_notice: {
+        enabled: false,
+        bank_name: '',
+        account_number: '',
+        account_name: '',
+        display_seconds: 8
+      }
     }
   };
 
@@ -100,7 +110,6 @@ export const PlatformAdminDashboard: React.FC = () => {
         return;
       }
 
-      const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
       const response = await axios.get(`${API_URL}/platform/tenants`, {
         headers: { Authorization: `Bearer ${token}` }
       });
@@ -157,7 +166,6 @@ export const PlatformAdminDashboard: React.FC = () => {
     e.preventDefault();
     try {
       const token = localStorage.getItem('platformToken');
-      const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
       
       await axios.post(`${API_URL}/platform/tenants`, formData, {
         headers: { Authorization: `Bearer ${token}` }
@@ -245,7 +253,6 @@ export const PlatformAdminDashboard: React.FC = () => {
 
     try {
       const token = localStorage.getItem('platformToken');
-      const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
       
       await axios.put(`${API_URL}/platform/tenants/${selectedTenantId}`, formData, {
         headers: { Authorization: `Bearer ${token}` }
@@ -267,7 +274,6 @@ export const PlatformAdminDashboard: React.FC = () => {
 
     try {
       const token = localStorage.getItem('platformToken');
-      const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
       
       await axios.delete(`${API_URL}/platform/tenants/${tenantId}`, {
         headers: { Authorization: `Bearer ${token}` }
@@ -656,6 +662,96 @@ export const PlatformAdminDashboard: React.FC = () => {
                           </div>
                         </div>
                       </div>
+                    </div>
+                    <div className="col-span-2 pt-2 border-t border-gray-100 space-y-3">
+                      <label className="block text-sm font-medium text-gray-700">Contribution Collection Mode</label>
+                      <select
+                        value={formData.settings?.contribution_mode || 'deduct_at_source'}
+                        onChange={(e) => setFormData({
+                          ...formData,
+                          settings: {
+                            ...formData.settings,
+                            contribution_mode: e.target.value as 'deduct_at_source' | 'member_self_upload' | 'both'
+                          }
+                        })}
+                        className="w-full bg-gray-50 border border-gray-200 rounded-xl px-4 py-3 focus:bg-white focus:ring-2 focus:ring-primary-500/20 focus:border-primary-500 transition-all outline-none"
+                      >
+                        <option value="deduct_at_source">Deducted at Source (Admin Bulk Upload)</option>
+                        <option value="member_self_upload">Member Self-Upload (Monthly Receipt Verification)</option>
+                        <option value="both">Both (Admin Upload + Member Self-Upload)</option>
+                      </select>
+
+                      <label className="flex items-center gap-2 text-sm text-gray-700 pt-1">
+                        <input
+                          type="checkbox"
+                          checked={Boolean(formData.settings?.bank_account_notice?.enabled)}
+                          onChange={(e) => setFormData({
+                            ...formData,
+                            settings: {
+                              ...formData.settings,
+                              bank_account_notice: {
+                                ...(formData.settings?.bank_account_notice || { bank_name: '', account_number: '', account_name: '', display_seconds: 8 }),
+                                enabled: e.target.checked
+                              }
+                            }
+                          })}
+                          className="rounded text-primary-600"
+                        />
+                        Show Bank Account Details Banner on Page Refresh
+                      </label>
+
+                      {formData.settings?.bank_account_notice?.enabled && (
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                          <input
+                            type="text"
+                            placeholder="Bank Name (e.g. ZENITH BANK)"
+                            value={formData.settings.bank_account_notice.bank_name}
+                            onChange={(e) => setFormData({
+                              ...formData,
+                              settings: {
+                                ...formData.settings,
+                                bank_account_notice: {
+                                  ...formData.settings.bank_account_notice,
+                                  bank_name: e.target.value
+                                }
+                              }
+                            })}
+                            className="bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 text-sm outline-none"
+                          />
+                          <input
+                            type="text"
+                            placeholder="Account Number (e.g. 1313473598)"
+                            value={formData.settings.bank_account_notice.account_number}
+                            onChange={(e) => setFormData({
+                              ...formData,
+                              settings: {
+                                ...formData.settings,
+                                bank_account_notice: {
+                                  ...formData.settings.bank_account_notice,
+                                  account_number: e.target.value
+                                }
+                              }
+                            })}
+                            className="bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 text-sm font-mono outline-none"
+                          />
+                          <input
+                            type="text"
+                            placeholder="Account Name (e.g. NAPPS MCS)"
+                            value={formData.settings.bank_account_notice.account_name}
+                            onChange={(e) => setFormData({
+                              ...formData,
+                              settings: {
+                                ...formData.settings,
+                                bank_account_notice: {
+                                  ...formData.settings.bank_account_notice,
+                                  account_name: e.target.value
+                                }
+                              }
+                            })}
+                            className="bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 text-sm outline-none"
+                          />
+                        </div>
+                      )}
                     </div>
                   </div>
                 </div>

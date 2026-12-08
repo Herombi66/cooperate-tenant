@@ -1431,7 +1431,7 @@ const validateGrantor = async (req, res) => {
     }
 
     // Format validation
-    const psnRegex = /^[A-Za-z0-9_]{3,20}$/;
+    const psnRegex = /^[A-Za-z0-9_-]{3,25}$/;
     if (!psnRegex.test(psn)) {
       await ActivityLog.logActivity(
         req.user ? { id: req.user.id, role: req.user.role, name: req.user?.membershipApplication?.name || null } : null,
@@ -1444,7 +1444,7 @@ const validateGrantor = async (req, res) => {
       );
       return res.status(400).json({ 
         success: false, 
-        message: 'Invalid identification format. Must be 3-20 alphanumeric characters.', 
+        message: 'Invalid identification format. Must be 3-25 alphanumeric characters.', 
         code: 'INVALID_FORMAT' 
       });
     }
@@ -1515,6 +1515,17 @@ const validateGrantor = async (req, res) => {
       req
     );
 
+    let grantorSavings = 0;
+    try {
+      const { Contribution } = require('../models');
+      if (user?.id && Contribution) {
+        grantorSavings = parseFloat((await Contribution.sum('savings', { where: { user_id: user.id, status: 'approved' } })) || 0) || 0;
+      }
+    } catch {}
+    if (grantorSavings <= 0) {
+      grantorSavings = parseFloat(application.savings) || 0;
+    }
+
     res.json({
       success: true,
       member: {
@@ -1524,7 +1535,8 @@ const validateGrantor = async (req, res) => {
         ippis: application.psn,
         ippis_number: application.psn,
         email: application.email,
-        phone: application.phone
+        phone: application.phone,
+        qualifying_savings: grantorSavings
       }
     });
 

@@ -13,6 +13,12 @@ interface User {
   tenantId?: string;
   canCreateAnimalRequests?: boolean;
   isDefaultPassword: boolean;
+  profileCompleted?: boolean;
+  bylawAccepted?: boolean;
+  membershipCategory?: 'napps_member' | 'non_napps_member' | string;
+  nin?: string | null;
+  bvn?: string | null;
+  supportingDocumentUrl?: string | null;
   status: string;
   profileImage?: string;
 }
@@ -208,6 +214,12 @@ export const AuthProvider: FC<{ children: ReactNode }> = ({ children }) => {
           tenantId: tenantId,
           canCreateAnimalRequests: userData.can_create_animal_requests || userData.canCreateAnimalRequests || false,
           isDefaultPassword: userData.is_default_password || userData.isDefaultPassword || false,
+          profileCompleted: userData.profile_completed !== undefined ? Boolean(userData.profile_completed) : true,
+          bylawAccepted: Boolean(userData.bylaw_accepted),
+          membershipCategory: userData.membership_category || 'napps_member',
+          nin: userData.nin || null,
+          bvn: userData.bvn || null,
+          supportingDocumentUrl: userData.supporting_document_url || null,
           status: userData.status || 'active',
           profileImage: userData.profile_image || userData.profileImage
         };
@@ -289,6 +301,7 @@ export const AuthProvider: FC<{ children: ReactNode }> = ({ children }) => {
       
       // Store token
       localStorage.setItem('token', token);
+      sessionStorage.removeItem('bylaw_modal_dismissed');
       console.log('💾 Token stored in localStorage');
       
       const tenantId = userData?.tenant_id || userData?.tenantId;
@@ -302,6 +315,12 @@ export const AuthProvider: FC<{ children: ReactNode }> = ({ children }) => {
         tenant_id: tenantId,
         tenantId: tenantId,
         isDefaultPassword: userData?.is_default_password || userData?.isDefaultPassword || false,
+        profileCompleted: userData?.profile_completed !== undefined ? Boolean(userData.profile_completed) : true,
+        bylawAccepted: Boolean(userData?.bylaw_accepted),
+        membershipCategory: userData?.membership_category || 'napps_member',
+        nin: userData?.nin || null,
+        bvn: userData?.bvn || null,
+        supportingDocumentUrl: userData?.supporting_document_url || null,
         status: userData?.status || 'active',
         profileImage: userData?.profile_image || userData?.profileImage
       };

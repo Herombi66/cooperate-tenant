@@ -1,10 +1,11 @@
 import React, { useState, useEffect, useRef } from 'react';
 import {
   Search, Filter, Download, Upload, PlusCircle,
-  Calendar, TrendingUp, Users, Target, Wallet, Loader, Check, X, FileText
+  Calendar, TrendingUp, Users, Target, Wallet, Loader, Check, X, FileText, ExternalLink
 } from 'lucide-react';
 import { NairaSign } from '../components/Common/NairaSign';
 import api from '../services/api';
+import { API_URL } from '../config';
 import toast from 'react-hot-toast';
 import { exportToExcel } from '../utils/excel';
 import { useTenantTerminology } from '../utils/tenantTerminology';
@@ -24,6 +25,9 @@ interface Contribution {
   paymentMethod: string;
   createdAt: string;
   confirmedAt?: string;
+  receiptUrl?: string | null;
+  notes?: string | null;
+  rejectionReason?: string | null;
 }
 
 interface MemberInfo {
@@ -502,7 +506,10 @@ ${sample2},target_savings,1500,12,2025,salary deduction`;
           status: contrib.status || 'approved',
           paymentMethod: contrib.payment_method || 'bank_transfer',
           createdAt: contrib.created_at ? new Date(contrib.created_at).toISOString().split('T')[0] : '',
-          confirmedAt: contrib.approval_date ? new Date(contrib.approval_date).toISOString().split('T')[0] : ''
+          confirmedAt: contrib.approval_date ? new Date(contrib.approval_date).toISOString().split('T')[0] : '',
+          receiptUrl: contrib.metadata?.receipt_url || null,
+          notes: contrib.notes || null,
+          rejectionReason: contrib.metadata?.rejection_reason || null
         };
         console.log('📊 [DEBUG] Processed contribution:', {
           id: data.id,
@@ -1071,43 +1078,75 @@ ${sample2},target_savings,1500,12,2025,salary deduction`;
                     {contribution.createdAt}
                   </td>
                   <td className="px-6 py-4 whitespace-nowrap text-sm font-medium">
-                    {contribution.status === 'pending' && (
-                      <div className="flex space-x-2">
-                        <button
-                          onClick={() => {
-                            if (confirm(`Confirm contribution of ₦${contribution.totalAmount.toLocaleString()} from ${contribution.memberName}?`)) {
-                              alert(`✅ Contribution from ${contribution.memberName} confirmed and added to their account!`);
-                            }
-                          }}
-                          className="text-green-600 hover:text-green-900 font-medium"
-                          title="Confirm Contribution"
-                        >
-                          Confirm
-                        </button>
-                        <button
-                          onClick={() => {
-                            if (confirm(`Reject contribution of ₦${contribution.totalAmount.toLocaleString()} from ${contribution.memberName}?`)) {
-                              alert(`❌ Contribution from ${contribution.memberName} has been rejected.`);
-                            }
-                          }}
-                          className="text-red-600 hover:text-red-900 font-medium"
-                          title="Reject Contribution"
-                        >
-                          Reject
-                        </button>
-                      </div>
-                    )}
-                    {contribution.status === 'approved' && (
+                    <div className="flex items-center gap-2 flex-wrap">
                       <button
                         onClick={() => {
                           setSelectedContribution(contribution);
                           setShowViewModal(true);
                         }}
-                        className="text-primary-600 hover:text-primary-900"
+                        className="text-primary-600 hover:text-primary-900 font-medium"
+                        title="View Details & Receipt"
                       >
-                        View Details
+                        {contribution.status === 'pending' ? 'Review' : 'View Details'}
                       </button>
-                    )}
+                      {contribution.receiptUrl && (
+                        <a
+                          href={`${API_URL}${contribution.receiptUrl}`}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1 text-xs font-semibold text-blue-600 hover:underline"
+                          title="View Uploaded Receipt"
+                        >
+                          <ExternalLink className="w-3.5 h-3.5" />
+                          Receipt
+                        </a>
+                      )}
+                      {contribution.status === 'pending' && (
+                        <>
+                          <button
+                            onClick={async () => {
+                              if (!confirm(`Confirm contribution of ₦${contribution.totalAmount.toLocaleString()} from ${contribution.memberName}?`)) return;
+                              try {
+                                const res = await api.put(`/contributions/${contribution.id}/approve`);
+                                if (res.data?.success) {
+                                  toast.success(`Contribution from ${contribution.memberName} approved!`);
+                                  fetchContributions();
+                                } else {
+                                  toast.error(res.data?.message || 'Failed to approve');
+                                }
+                              } catch (err: any) {
+                                toast.error(err?.response?.data?.message || 'Failed to approve contribution');
+                              }
+                            }}
+                            className="text-green-600 hover:text-green-900 font-medium"
+                            title="Confirm Contribution"
+                          >
+                            Confirm
+                          </button>
+                          <button
+                            onClick={async () => {
+                              const reason = prompt(`Reason for rejecting contribution of ₦${contribution.totalAmount.toLocaleString()} from ${contribution.memberName}:`, 'Receipt could not be verified');
+                              if (reason === null) return;
+                              try {
+                                const res = await api.put(`/contributions/${contribution.id}/reject`, { reason });
+                                if (res.data?.success) {
+                                  toast.success(`Contribution from ${contribution.memberName} rejected.`);
+                                  fetchContributions();
+                                } else {
+                                  toast.error(res.data?.message || 'Failed to reject');
+                                }
+                              } catch (err: any) {
+                                toast.error(err?.response?.data?.message || 'Failed to reject contribution');
+                              }
+                            }}
+                            className="text-red-600 hover:text-red-900 font-medium"
+                            title="Reject Contribution"
+                          >
+                            Reject
+                          </button>
+                        </>
+                      )}
+                    </div>
                   </td>
                 </tr>
               ))}
@@ -2051,6 +2090,43 @@ ${sample2},target_savings,1500,12,2025,salary deduction`;
                 </div>
               </div>
 
+              {selectedContribution.notes && (
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">Notes / Transfer Reference</label>
+                  <p className="text-sm text-gray-900 bg-gray-50 p-3 rounded-lg border border-gray-200">{selectedContribution.notes}</p>
+                </div>
+              )}
+
+              {selectedContribution.receiptUrl && (
+                <div className="border border-gray-200 rounded-lg p-3 bg-gray-50 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <label className="text-sm font-medium text-gray-700">Uploaded Payment Receipt</label>
+                    <a
+                      href={`${API_URL}${selectedContribution.receiptUrl}`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1 text-xs font-semibold text-blue-600 hover:underline"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" />
+                      Open Full Size
+                    </a>
+                  </div>
+                  {/\.(pdf)$/i.test(selectedContribution.receiptUrl) ? (
+                    <iframe
+                      src={`${API_URL}${selectedContribution.receiptUrl}`}
+                      title="Uploaded Payment Receipt"
+                      className="w-full h-64 rounded border border-gray-200 bg-white"
+                    />
+                  ) : (
+                    <img
+                      src={`${API_URL}${selectedContribution.receiptUrl}`}
+                      alt="Uploaded Payment Receipt"
+                      className="w-full max-h-72 object-contain rounded border border-gray-200 bg-white"
+                    />
+                  )}
+                </div>
+              )}
+
               {selectedContribution.status === 'approved' && (
                 <div className="bg-green-50 p-3 rounded-lg">
                   <h4 className="text-sm font-medium text-green-900 mb-1">✅ Contribution Approved</h4>
@@ -2060,23 +2136,79 @@ ${sample2},target_savings,1500,12,2025,salary deduction`;
                 </div>
               )}
 
+              {selectedContribution.status === 'rejected' && (
+                <div className="bg-red-50 p-3 rounded-lg">
+                  <h4 className="text-sm font-medium text-red-900 mb-1">❌ Contribution Rejected</h4>
+                  <p className="text-xs text-red-700">
+                    {selectedContribution.rejectionReason || 'This contribution was rejected.'}
+                  </p>
+                </div>
+              )}
+
               {selectedContribution.status === 'pending' && (
                 <div className="bg-yellow-50 p-3 rounded-lg">
                   <h4 className="text-sm font-medium text-yellow-900 mb-1">⏳ Pending Approval</h4>
                   <p className="text-xs text-yellow-700">
-                    This contribution is awaiting approval by an administrator.
+                    Review the amount breakdown and payment receipt above before confirming or rejecting.
                   </p>
                 </div>
               )}
             </div>
 
-            <div className="flex justify-end mt-6">
+            <div className="flex justify-end gap-2 mt-6 pt-4 border-t border-gray-200">
+              {selectedContribution.status === 'pending' && (
+                <>
+                  <button
+                    onClick={async () => {
+                      const reason = prompt(`Reason for rejecting contribution of ₦${selectedContribution.totalAmount.toLocaleString()} from ${selectedContribution.memberName}:`, 'Receipt could not be verified');
+                      if (reason === null) return;
+                      try {
+                        const res = await api.put(`/contributions/${selectedContribution.id}/reject`, { reason });
+                        if (res.data?.success) {
+                          toast.success(`Contribution from ${selectedContribution.memberName} rejected.`);
+                          setShowViewModal(false);
+                          setSelectedContribution(null);
+                          fetchContributions();
+                        } else {
+                          toast.error(res.data?.message || 'Failed to reject');
+                        }
+                      } catch (err: any) {
+                        toast.error(err?.response?.data?.message || 'Failed to reject contribution');
+                      }
+                    }}
+                    className="px-4 py-2 bg-red-600 text-white rounded-lg hover:bg-red-700 text-sm font-medium"
+                  >
+                    Reject
+                  </button>
+                  <button
+                    onClick={async () => {
+                      if (!confirm(`Confirm contribution of ₦${selectedContribution.totalAmount.toLocaleString()} from ${selectedContribution.memberName}?`)) return;
+                      try {
+                        const res = await api.put(`/contributions/${selectedContribution.id}/approve`);
+                        if (res.data?.success) {
+                          toast.success(`Contribution from ${selectedContribution.memberName} approved!`);
+                          setShowViewModal(false);
+                          setSelectedContribution(null);
+                          fetchContributions();
+                        } else {
+                          toast.error(res.data?.message || 'Failed to approve');
+                        }
+                      } catch (err: any) {
+                        toast.error(err?.response?.data?.message || 'Failed to approve contribution');
+                      }
+                    }}
+                    className="px-4 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 text-sm font-medium"
+                  >
+                    Confirm & Approve
+                  </button>
+                </>
+              )}
               <button
                 onClick={() => {
                   setShowViewModal(false);
                   setSelectedContribution(null);
                 }}
-                className="px-4 py-2 bg-gray-500 text-white rounded-lg hover:bg-gray-600"
+                className="px-4 py-2 bg-gray-500 text-white rounded-lg hover:bg-gray-600 text-sm font-medium"
               >
                 Close
               </button>

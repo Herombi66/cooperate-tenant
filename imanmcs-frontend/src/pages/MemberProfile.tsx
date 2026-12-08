@@ -19,6 +19,7 @@ import {
   BadgeCheck,
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
+import { useTenant } from '../contexts/TenantContext';
 import api from '../services/api';
 import { API_URL } from '../config';
 import toast from 'react-hot-toast';
@@ -27,11 +28,37 @@ import { ImageCropModal } from '../components/ImageCropModal';
 
 export const MemberProfile: React.FC = () => {
   const { user, refreshUser } = useAuth();
+  const { tenant } = useTenant();
   const { idLabel } = useTenantTerminology();
+  const regConfig = tenant?.settings?.registration_form_config || {};
+  const getProfileLabel = (key: string, defaultLabel: string) =>
+    regConfig[key]?.label && String(regConfig[key].label).trim()
+      ? String(regConfig[key].label).trim()
+      : defaultLabel;
+  const isProfileFieldVisible = (key: string) => regConfig[key]?.visible !== false;
 
-  const [isEditing, setIsEditing] = useState(false);
+  const requiresProfileCompletion = Boolean(
+    user?.role === 'member' &&
+    tenant?.settings?.require_profile_completion &&
+    user?.profileCompleted === false
+  );
+  const membershipCategory = user?.membershipCategory || 'napps_member';
+  const isNappsMember = membershipCategory !== 'non_napps_member';
+
+  const [isEditing, setIsEditing] = useState(requiresProfileCompletion);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [nin, setNin] = useState(user?.nin || '');
+  const [bvn, setBvn] = useState(user?.bvn || '');
+  const [schoolLga, setSchoolLga] = useState('');
+  const [documentFile, setDocumentFile] = useState<File | null>(null);
+  const [existingDocUrl, setExistingDocUrl] = useState<string | null>(user?.supportingDocumentUrl || null);
+
+  useEffect(() => {
+    if (requiresProfileCompletion) {
+      setIsEditing(true);
+    }
+  }, [requiresProfileCompletion]);
 
   // Profile image & adjustment states
   const [selectedImage, setSelectedImage] = useState<File | null>(null);
@@ -213,6 +240,25 @@ export const MemberProfile: React.FC = () => {
       }
       if (!formData.personalInfo.phone.trim()) return toast.error('Phone number is required');
 
+      if (requiresProfileCompletion) {
+        if (!formData.personalInfo.address.trim()) return toast.error('Please enter your residential address');
+        if (!formData.professionalInfo.facilityName.trim()) {
+          return toast.error(isNappsMember ? 'Please enter your School Name' : 'Please enter your Organization / Business Name');
+        }
+        const cleanNin = nin.trim().replace(/\s+/g, '');
+        const cleanBvn = bvn.trim().replace(/\s+/g, '');
+        if (!/^\d{11}$/.test(cleanNin) && !/^\d{11}$/.test(cleanBvn)) {
+          return toast.error('Please enter a valid 11-digit National ID (NIN) or BVN');
+        }
+        if (!documentFile && !existingDocUrl) {
+          return toast.error(
+            isNappsMember
+              ? 'Please upload your NAPPS / School ID or supporting document'
+              : 'Please upload a valid Government ID / supporting document'
+          );
+        }
+      }
+
       setSaving(true);
 
       const formDataToSend = new FormData();
@@ -233,8 +279,15 @@ export const MemberProfile: React.FC = () => {
       formDataToSend.append('employeeId', formData.professionalInfo.employeeId.trim());
       formDataToSend.append('monthlyIncome', formData.professionalInfo.monthlyIncome.replace(/[₦,]/g, '').trim());
 
+      if (nin.trim()) formDataToSend.append('nin', nin.trim());
+      if (bvn.trim()) formDataToSend.append('bvn', bvn.trim());
+      if (schoolLga.trim()) formDataToSend.append('schoolLga', schoolLga.trim());
+
       if (selectedImage) {
         formDataToSend.append('profileImage', selectedImage);
+      }
+      if (documentFile) {
+        formDataToSend.append('documentFile', documentFile);
       }
 
       await api.put('/auth/profile', formDataToSend, {
@@ -245,10 +298,11 @@ export const MemberProfile: React.FC = () => {
 
       setSelectedImage(null);
       setImagePreview(null);
+      setDocumentFile(null);
       await fetchProfileData();
       await refreshUser();
 
-      toast.success('Profile updated successfully!');
+      toast.success('Profile updated successfully! Full portal access is now unlocked.');
       setIsEditing(false);
     } catch (error: any) {
       console.error('Error updating profile:', error);
@@ -325,6 +379,22 @@ export const MemberProfile: React.FC = () => {
           )}
         </div>
       </div>
+
+      {/* Mandatory Profile Completion Banner */}
+      {requiresProfileCompletion && (
+        <div className="mb-6 p-4 sm:p-5 rounded-xl bg-amber-50 border-2 border-amber-400 text-amber-950 space-y-1.5">
+          <div className="font-bold text-base flex items-center gap-2">
+            <Shield className="w-5 h-5 text-amber-700" />
+            Complete Your Profile to Unlock Cooperative Portal Access
+          </div>
+          <p className="text-sm text-amber-900">
+            You registered as a{' '}
+            <strong>{isNappsMember ? 'NAPPS Member (Private School Proprietor)' : 'Non-NAPPS Member'}</strong>.
+            Please complete your {isNappsMember ? 'School details' : 'Organization / Occupation details'}, enter your National ID (NIN) or BVN, upload your{' '}
+            {isNappsMember ? 'School / NAPPS ID or CAC document' : 'valid Government ID'}, and click <strong>Save Changes</strong> to access other pages.
+          </p>
+        </div>
+      )}
 
       {/* Main Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
@@ -579,38 +649,46 @@ export const MemberProfile: React.FC = () => {
             </h3>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div>
-                <label className="block text-xs font-semibold text-muted-foreground mb-1.5">Organization / Facility</label>
-                {isEditing ? (
-                  <input
-                    type="text"
-                    value={formData.professionalInfo.facilityName}
-                    onChange={(e) => handleInputChange('professionalInfo', 'facilityName', e.target.value)}
-                    className="w-full border border-border bg-card rounded-lg px-3.5 py-2.5 text-sm text-foreground focus:ring-2 focus:ring-primary-500 focus:outline-none"
-                    placeholder="Federal Medical Centre Kumo"
-                  />
-                ) : (
-                  <p className="text-sm font-medium text-foreground py-2 flex items-center gap-1.5">
-                    <Building className="w-3.5 h-3.5 text-muted-foreground" />
-                    {formData.professionalInfo.facilityName || '—'}
-                  </p>
-                )}
-              </div>
+              {isProfileFieldVisible('facilityName') && (
+                <div>
+                  <label className="block text-xs font-semibold text-muted-foreground mb-1.5">
+                    {getProfileLabel('facilityName', 'School Name')}
+                  </label>
+                  {isEditing ? (
+                    <input
+                      type="text"
+                      value={formData.professionalInfo.facilityName}
+                      onChange={(e) => handleInputChange('professionalInfo', 'facilityName', e.target.value)}
+                      className="w-full border border-border bg-card rounded-lg px-3.5 py-2.5 text-sm text-foreground focus:ring-2 focus:ring-primary-500 focus:outline-none"
+                      placeholder={`Enter ${getProfileLabel('facilityName', 'School Name')}`}
+                    />
+                  ) : (
+                    <p className="text-sm font-medium text-foreground py-2 flex items-center gap-1.5">
+                      <Building className="w-3.5 h-3.5 text-muted-foreground" />
+                      {formData.professionalInfo.facilityName || '—'}
+                    </p>
+                  )}
+                </div>
+              )}
 
-              <div>
-                <label className="block text-xs font-semibold text-muted-foreground mb-1.5">Position / Job Title</label>
-                {isEditing ? (
-                  <input
-                    type="text"
-                    value={formData.professionalInfo.position}
-                    onChange={(e) => handleInputChange('professionalInfo', 'position', e.target.value)}
-                    className="w-full border border-border bg-card rounded-lg px-3.5 py-2.5 text-sm text-foreground focus:ring-2 focus:ring-primary-500 focus:outline-none"
-                    placeholder="e.g. Senior Medical Officer"
-                  />
-                ) : (
-                  <p className="text-sm font-medium text-foreground py-2">{formData.professionalInfo.position || '—'}</p>
-                )}
-              </div>
+              {isProfileFieldVisible('position') && (
+                <div>
+                  <label className="block text-xs font-semibold text-muted-foreground mb-1.5">
+                    {getProfileLabel('position', 'Position / Title')}
+                  </label>
+                  {isEditing ? (
+                    <input
+                      type="text"
+                      value={formData.professionalInfo.position}
+                      onChange={(e) => handleInputChange('professionalInfo', 'position', e.target.value)}
+                      className="w-full border border-border bg-card rounded-lg px-3.5 py-2.5 text-sm text-foreground focus:ring-2 focus:ring-primary-500 focus:outline-none"
+                      placeholder={`Enter ${getProfileLabel('position', 'Position / Title')}`}
+                    />
+                  ) : (
+                    <p className="text-sm font-medium text-foreground py-2">{formData.professionalInfo.position || '—'}</p>
+                  )}
+                </div>
+              )}
 
               <div>
                 <label className="block text-xs font-semibold text-muted-foreground mb-1.5">Department / Unit</label>
@@ -620,30 +698,140 @@ export const MemberProfile: React.FC = () => {
                     value={formData.professionalInfo.department}
                     onChange={(e) => handleInputChange('professionalInfo', 'department', e.target.value)}
                     className="w-full border border-border bg-card rounded-lg px-3.5 py-2.5 text-sm text-foreground focus:ring-2 focus:ring-primary-500 focus:outline-none"
-                    placeholder="e.g. Clinical Services"
+                    placeholder="e.g. Administration"
                   />
                 ) : (
                   <p className="text-sm font-medium text-foreground py-2">{formData.professionalInfo.department || '—'}</p>
                 )}
               </div>
 
+              {isProfileFieldVisible('yearsOfExperience') && (
+                <div>
+                  <label className="block text-xs font-semibold text-muted-foreground mb-1.5">
+                    {getProfileLabel('yearsOfExperience', 'Years of Experience')}
+                  </label>
+                  {isEditing ? (
+                    <input
+                      type="number"
+                      min="0"
+                      max="60"
+                      value={formData.professionalInfo.yearsOfExperience}
+                      onChange={(e) => handleInputChange('professionalInfo', 'yearsOfExperience', e.target.value)}
+                      className="w-full border border-border bg-card rounded-lg px-3.5 py-2.5 text-sm text-foreground focus:ring-2 focus:ring-primary-500 focus:outline-none"
+                      placeholder="e.g. 5"
+                    />
+                  ) : (
+                    <p className="text-sm font-medium text-foreground py-2">
+                      {formData.professionalInfo.yearsOfExperience
+                        ? `${formData.professionalInfo.yearsOfExperience} years`
+                        : '—'}
+                    </p>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Identification (NIN / BVN) & Supporting Document */}
+          <div className="bg-card border border-border rounded-xl p-6 shadow-sm">
+            <h3 className="text-base font-bold text-foreground mb-5 flex items-center gap-2 border-b border-border pb-3">
+              <BadgeCheck className="w-5 h-5 text-emerald-600" />
+              Identity Verification &amp; {isNappsMember ? 'NAPPS School Document' : 'Supporting ID Document'}
+            </h3>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div>
-                <label className="block text-xs font-semibold text-muted-foreground mb-1.5">Years of Experience</label>
+                <label className="block text-xs font-semibold text-muted-foreground mb-1.5">
+                  National ID (NIN) — 11 Digits
+                </label>
                 {isEditing ? (
                   <input
-                    type="number"
-                    min="0"
-                    max="60"
-                    value={formData.professionalInfo.yearsOfExperience}
-                    onChange={(e) => handleInputChange('professionalInfo', 'yearsOfExperience', e.target.value)}
-                    className="w-full border border-border bg-card rounded-lg px-3.5 py-2.5 text-sm text-foreground focus:ring-2 focus:ring-primary-500 focus:outline-none"
-                    placeholder="e.g. 5"
+                    type="text"
+                    maxLength={11}
+                    value={nin}
+                    onChange={(e) => setNin(e.target.value.replace(/\D/g, ''))}
+                    className="w-full border border-border bg-card rounded-lg px-3.5 py-2.5 text-sm font-mono text-foreground focus:ring-2 focus:ring-primary-500 focus:outline-none"
+                    placeholder="Enter 11-digit NIN"
                   />
                 ) : (
+                  <p className="text-sm font-medium font-mono text-foreground py-2">{nin || '—'}</p>
+                )}
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-muted-foreground mb-1.5">
+                  Bank Verification Number (BVN) — 11 Digits
+                </label>
+                {isEditing ? (
+                  <input
+                    type="text"
+                    maxLength={11}
+                    value={bvn}
+                    onChange={(e) => setBvn(e.target.value.replace(/\D/g, ''))}
+                    className="w-full border border-border bg-card rounded-lg px-3.5 py-2.5 text-sm font-mono text-foreground focus:ring-2 focus:ring-primary-500 focus:outline-none"
+                    placeholder="Enter 11-digit BVN"
+                  />
+                ) : (
+                  <p className="text-sm font-medium font-mono text-foreground py-2">{bvn || '—'}</p>
+                )}
+              </div>
+
+              {isNappsMember && (
+                <div>
+                  <label className="block text-xs font-semibold text-muted-foreground mb-1.5">
+                    NAPPS Unit / LGA
+                  </label>
+                  {isEditing ? (
+                    <input
+                      type="text"
+                      value={schoolLga}
+                      onChange={(e) => setSchoolLga(e.target.value)}
+                      className="w-full border border-border bg-card rounded-lg px-3.5 py-2.5 text-sm text-foreground focus:ring-2 focus:ring-primary-500 focus:outline-none"
+                      placeholder="e.g. Gombe"
+                    />
+                  ) : (
+                    <p className="text-sm font-medium text-foreground py-2">{schoolLga || '—'}</p>
+                  )}
+                </div>
+              )}
+
+              <div>
+                <label className="block text-xs font-semibold text-muted-foreground mb-1.5">
+                  {isNappsMember ? 'School / NAPPS ID or CAC Document' : 'Valid Government ID Document'}
+                </label>
+                {isEditing ? (
+                  <div className="space-y-1.5">
+                    <input
+                      type="file"
+                      accept="image/*,.pdf"
+                      onChange={(e) => setDocumentFile(e.target.files?.[0] || null)}
+                      className="w-full text-xs text-muted-foreground file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:bg-emerald-50 file:text-emerald-700 file:font-semibold"
+                    />
+                    {existingDocUrl && (
+                      <a
+                        href={`${API_URL}${existingDocUrl}`}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-block text-xs text-primary-600 hover:underline"
+                      >
+                        View Current Uploaded Document
+                      </a>
+                    )}
+                  </div>
+                ) : (
                   <p className="text-sm font-medium text-foreground py-2">
-                    {formData.professionalInfo.yearsOfExperience
-                      ? `${formData.professionalInfo.yearsOfExperience} years`
-                      : '—'}
+                    {existingDocUrl ? (
+                      <a
+                        href={`${API_URL}${existingDocUrl}`}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="text-primary-600 hover:underline"
+                      >
+                        View Uploaded Document
+                      </a>
+                    ) : (
+                      '—'
+                    )}
                   </p>
                 )}
               </div>
