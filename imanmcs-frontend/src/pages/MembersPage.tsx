@@ -75,6 +75,15 @@ export const MembersPage: React.FC = () => {
   const [closingAccountSubmitting, setClosingAccountSubmitting] = useState(false);
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [memberToDelete, setMemberToDelete] = useState<Member | null>(null);
+  const [showResetSuccessModal, setShowResetSuccessModal] = useState(false);
+  const [resettingPassword, setResettingPassword] = useState(false);
+  const [resetSuccessData, setResetSuccessData] = useState<{
+    name: string;
+    psn: string;
+    email: string;
+    password: string;
+    emailSent: boolean;
+  } | null>(null);
   const [selectedMember, setSelectedMember] = useState<Member | null>(null);
   const [memberDetails, setMemberDetails] = useState<Member | null>(null);
   const [loadingDetails, setLoadingDetails] = useState(false);
@@ -1559,42 +1568,51 @@ export const MembersPage: React.FC = () => {
             <div className="space-y-2 mt-2">
               {/* 1. Reset Password */}
               <button
+                disabled={resettingPassword}
                 onClick={async () => {
-                  if (!confirm(`Reset password for ${selectedMember.name}?`)) return;
-                  
+                  if (!confirm(`Reset password for ${selectedMember.name}? This will generate a new temporary password and send it to their registered email.`)) return;
+
                   try {
+                    setResettingPassword(true);
                     const response = await api.put(`/members/${selectedMember.id}/reset-password`);
-                    const newPassword = response.data.newPassword;
-                    
+                    const newPassword = response.data?.newPassword || '';
+                    const memberEmail = response.data?.memberEmail || response.data?.user?.email || selectedMember.email || '';
+                    const emailSent = Boolean(response.data?.emailSent);
+
+                    setResetSuccessData({
+                      name: response.data?.user?.name || selectedMember.name,
+                      psn: response.data?.user?.psn || selectedMember.psn,
+                      email: memberEmail,
+                      password: newPassword,
+                      emailSent
+                    });
+
                     toast.success(
-                      `Password reset successfully!\n\nNew Password: ${newPassword}\n\nPlease save this password and share it with the member.`,
-                      { duration: 10000 }
+                      emailSent
+                        ? `Password reset successfully and emailed to ${memberEmail}`
+                        : 'Password reset successfully!'
                     );
-                    
-                    alert(
-                      `Password Reset Successful!\n\n` +
-                      `Member: ${selectedMember.name}\n` +
-                      `${idLabel}: ${selectedMember.psn}\n` +
-                      `New Password: ${newPassword}\n\n` +
-                      `Please save this password and share it securely with the member.\n` +
-                      `The member should change this password after their first login.`
-                    );
-                    
+
                     setShowMoreModal(false);
                     setSelectedMember(null);
+                    setShowResetSuccessModal(true);
                   } catch (error: any) {
                     console.error('Password reset error:', error);
                     toast.error(error.response?.data?.message || 'Failed to reset password');
+                  } finally {
+                    setResettingPassword(false);
                   }
                 }}
-                className="w-full text-left p-3 rounded-xl hover:bg-gray-50 flex items-center transition-colors group cursor-pointer"
+                className="w-full text-left p-3 rounded-xl hover:bg-gray-50 flex items-center transition-colors group cursor-pointer disabled:opacity-60"
               >
                 <div className="w-10 h-10 rounded-xl bg-blue-100 flex items-center justify-center mr-3.5 flex-shrink-0 text-xl">
                   🔑
                 </div>
                 <div>
-                  <div className="font-bold text-gray-900 text-[15px] group-hover:text-primary-700 transition-colors">Reset Password</div>
-                  <div className="text-xs text-gray-500">Generate new password for member</div>
+                  <div className="font-bold text-gray-900 text-[15px] group-hover:text-primary-700 transition-colors">
+                    {resettingPassword ? 'Resetting Password...' : 'Reset Password'}
+                  </div>
+                  <div className="text-xs text-gray-500">Generate new temporary password &amp; email member</div>
                 </div>
               </button>
 
@@ -1930,6 +1948,89 @@ export const MembersPage: React.FC = () => {
                 Delete Member
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Password Reset Success Modal */}
+      {showResetSuccessModal && resetSuccessData && (
+        <div className="fixed inset-0 bg-black/50 backdrop-blur-xs flex items-center justify-center z-50 p-4">
+          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md mx-auto p-6 space-y-5">
+            <div className="flex items-center justify-between border-b border-gray-100 pb-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-10 h-10 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center text-lg">
+                  🔑
+                </div>
+                <div>
+                  <h3 className="text-lg font-bold text-gray-900">Password Reset Successful</h3>
+                  <p className="text-xs text-gray-500">Temporary login credentials generated</p>
+                </div>
+              </div>
+              <button
+                onClick={() => {
+                  setShowResetSuccessModal(false);
+                  setResetSuccessData(null);
+                }}
+                className="text-gray-400 hover:text-gray-600 p-1 rounded-lg hover:bg-gray-100"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="space-y-3 text-sm">
+              <div className="bg-gray-50 rounded-xl p-3.5 space-y-1.5 border border-gray-200">
+                <div className="flex justify-between">
+                  <span className="text-gray-500">Member:</span>
+                  <span className="font-semibold text-gray-900">{resetSuccessData.name}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-gray-500">{idLabel}:</span>
+                  <span className="font-mono font-semibold text-gray-900">{resetSuccessData.psn}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-gray-500">Email:</span>
+                  <span className="font-medium text-gray-800">{resetSuccessData.email || 'N/A'}</span>
+                </div>
+              </div>
+
+              <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-4">
+                <div className="text-xs font-semibold uppercase tracking-wide text-emerald-800 mb-1.5">
+                  New Temporary Password
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <code className="text-lg font-mono font-bold text-emerald-950 bg-white px-3 py-1.5 rounded-lg border border-emerald-200 flex-1 text-center select-all">
+                    {resetSuccessData.password}
+                  </code>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigator.clipboard.writeText(resetSuccessData.password);
+                      toast.success('Password copied to clipboard');
+                    }}
+                    className="px-3 py-2 bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold rounded-lg transition-colors"
+                  >
+                    Copy
+                  </button>
+                </div>
+              </div>
+
+              <div className={`text-xs rounded-xl p-3 border ${resetSuccessData.emailSent ? 'bg-blue-50 border-blue-200 text-blue-800' : 'bg-amber-50 border-amber-200 text-amber-800'}`}>
+                {resetSuccessData.emailSent
+                  ? `✅ An email containing this temporary password has been sent to ${resetSuccessData.email}. The member will be prompted to change it on next login.`
+                  : `⚠️ Password was reset, but email delivery failed. Please copy and share the temporary password securely with the member.`}
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                setShowResetSuccessModal(false);
+                setResetSuccessData(null);
+              }}
+              className="w-full py-2.5 bg-primary-600 hover:bg-primary-700 text-white font-semibold rounded-xl transition-colors"
+            >
+              Done
+            </button>
           </div>
         </div>
       )}

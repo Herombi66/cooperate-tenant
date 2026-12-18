@@ -884,7 +884,13 @@ const resetMemberPassword = async (req, res) => {
     const appData = member.membershipApplication || (await require('../models/MembershipApplication').findByPk(member.membership_application_id));
     const memberEmail = appData?.email || member.email;
     const memberName = appData?.name || member.name || 'Member';
-    const tenantId = member.tenant_id || appData?.tenant_id || req.user?.tenant_id || 'fmcksmcs';
+    const tenantId = member.tenant_id || appData?.tenant_id || req.tenantId || req.user?.tenant_id || 'fmcksmcs';
+    let requestOrigin = req.headers.origin || null;
+    if (!requestOrigin && req.headers.referer) {
+      try {
+        requestOrigin = new URL(req.headers.referer).origin;
+      } catch (_) {}
+    }
 
     if (!memberEmail) {
       return res.status(400).json({
@@ -918,10 +924,11 @@ const resetMemberPassword = async (req, res) => {
         },
         newPassword,
         adminName,
-        tenantId
+        tenantId,
+        requestOrigin
       );
       emailSent = true;
-      console.log(`✅ [PASSWORD RESET] Sent new temporary password to member's registered email: ${memberEmail}`);
+      console.log(`✅ [PASSWORD RESET] Sent new temporary password (${tenantId}) to member's registered email: ${memberEmail}`);
     } catch (emailError) {
       emailErrorMsg = emailError?.message;
       console.error(`❌ [PASSWORD RESET] Failed to send email to ${memberEmail}:`, emailError);
@@ -970,7 +977,15 @@ const resetMemberPassword = async (req, res) => {
         ? `Password reset successfully. A temporary password has been sent to the member's registered email (${memberEmail}).`
         : `Password reset successfully. (Email notification status: ${emailErrorMsg || 'pending'}).`,
       emailSent,
-      memberEmail
+      emailError: emailErrorMsg,
+      memberEmail,
+      newPassword,
+      user: {
+        id: member.id,
+        name: memberName,
+        email: memberEmail,
+        psn: appData?.psn || ''
+      }
     });
 
   } catch (error) {

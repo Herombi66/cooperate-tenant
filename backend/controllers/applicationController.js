@@ -294,8 +294,12 @@ const submitApplication = async (req, res) => {
         name: name.trim(),
         psn: normalizedPsn,
         email: normalizedEmail,
-        phone: phone ? phone.trim() : null,
-        facility_name: facility_name ? facility_name.trim() : (isFmck ? `FMC Kumo - ${department || 'General'}` : null),
+        phone: (phone && String(phone).trim()) ? String(phone).trim() : 'N/A',
+        facility_name: (facility_name && String(facility_name).trim())
+          ? String(facility_name).trim()
+          : (isFmck
+            ? `FMC Kumo - ${department || 'General'}`
+            : (membershipCategory === 'non_napps_member' ? 'Independent / Non-NAPPS Member' : 'N/A')),
         next_of_kin_name: next_of_kin_name ? next_of_kin_name.trim() : (name.trim() + ' Next of Kin'),
         next_of_kin_phone: next_of_kin_phone ? next_of_kin_phone.trim() : (phone ? phone.trim() : '08000000000'),
         contribution: contributionVal,

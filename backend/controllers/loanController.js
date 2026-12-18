@@ -896,14 +896,23 @@ const createLoan = async (req, res) => {
     }
 
     const combinedGuarantorSavings = validatedGuarantors.reduce((sum, g) => sum + (g.qualifyingSavings || 0), 0);
+    let applicantSavings = parseFloat((await Contribution.sum('savings', { where: { user_id: targetUserId, status: 'approved' } })) || 0) || 0;
+    if (applicantSavings <= 0) {
+      const borrowerUserRec = await User.findByPk(targetUserId, {
+        include: [{ model: MembershipApplication, as: 'membershipApplication', attributes: ['savings'] }]
+      });
+      applicantSavings = parseFloat(borrowerUserRec?.membershipApplication?.savings) || 0;
+    }
+    const cumulativeQualifyingSavings = applicantSavings + combinedGuarantorSavings;
+
     if (isGuarantorRequired && req.tenantSettings?.require_guarantor_savings_coverage) {
       const coveragePct = Number(req.tenantSettings?.guarantor_savings_coverage_percent) || 100;
       const requiredCoverage = (amountNum * coveragePct) / 100;
       const sym = req.tenantSettings?.currency_symbol || '₦';
-      if (combinedGuarantorSavings < requiredCoverage) {
+      if (cumulativeQualifyingSavings < requiredCoverage) {
         return res.status(400).json({
           success: false,
-          message: `Combined guarantor savings (${sym}${combinedGuarantorSavings.toLocaleString()}) are below the required ${coveragePct}% loan coverage (${sym}${requiredCoverage.toLocaleString()}). Please add guarantors with sufficient savings or reduce the requested amount.`
+          message: `Cumulative savings (Applicant: ${sym}${applicantSavings.toLocaleString()} + Guarantors: ${sym}${combinedGuarantorSavings.toLocaleString()} = ${sym}${cumulativeQualifyingSavings.toLocaleString()}) are below the required ${coveragePct}% loan coverage (${sym}${requiredCoverage.toLocaleString()}). Please add guarantors with sufficient savings or reduce the requested amount.`
         });
       }
     }
@@ -1112,7 +1121,9 @@ const createLoan = async (req, res) => {
         ...(financing_structure ? { financing_structure } : {}),
         ...(project_cost ? { project_cost: Number(project_cost) || project_cost } : {}),
         guarantors: validatedGuarantors,
+        applicant_savings: applicantSavings,
         combined_guarantor_savings: combinedGuarantorSavings,
+        cumulative_qualifying_savings: cumulativeQualifyingSavings,
         ...(ts.enable_multi_stage_loan_approval ? { approval_chain: buildApprovalChainFromSettings(ts) } : {})
       }
     });
@@ -1217,16 +1228,24 @@ const createLoan = async (req, res) => {
 
       try {
         if (emailService.sendGuarantorNotificationEmail && g.email) {
+          const loanTenantId = newLoan.tenant_id || req.tenantId || req.user?.tenant_id || 'fmcksmcs';
+          let reqOrigin = req.headers.origin || null;
+          if (!reqOrigin && req.headers.referer) {
+            try { reqOrigin = new URL(req.headers.referer).origin; } catch (_) {}
+          }
           await emailService.sendGuarantorNotificationEmail(
             {
               name: g.name,
               email: g.email,
-              psn: g.psn
+              psn: g.psn,
+              tenant_id: loanTenantId
             },
             {
               loanId: newLoan.id,
               loanAmount: amountNum
-            }
+            },
+            loanTenantId,
+            reqOrigin
           );
         }
       } catch (emailError) {

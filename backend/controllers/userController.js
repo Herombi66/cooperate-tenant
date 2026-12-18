@@ -724,7 +724,13 @@ const adminResetPassword = async (req, res) => {
     const appData = user.membershipApplication || (await MembershipApplication.findByPk(user.membership_application_id));
     const memberEmail = appData?.email || user.email;
     const memberName = appData?.name || user.name || 'Member';
-    const targetTenantId = user.tenant_id || appData?.tenant_id || req.user?.tenant_id || 'fmcksmcs';
+    const targetTenantId = user.tenant_id || appData?.tenant_id || req.tenantId || req.user?.tenant_id || 'fmcksmcs';
+    let requestOrigin = req.headers.origin || null;
+    if (!requestOrigin && req.headers.referer) {
+      try {
+        requestOrigin = new URL(req.headers.referer).origin;
+      } catch (_) {}
+    }
 
     // Send email
     let emailSent = false;
@@ -741,10 +747,11 @@ const adminResetPassword = async (req, res) => {
         },
         newPassword,
         adminName,
-        targetTenantId
+        targetTenantId,
+        requestOrigin
       );
       emailSent = true;
-      console.log(`🔐 [ADMIN RESET] Sent password reset email for user ${user.id} to ${memberEmail}`);
+      console.log(`🔐 [ADMIN RESET] Sent password reset email (${targetTenantId}) for user ${user.id} to ${memberEmail}`);
     } catch (emailError) {
       emailErrorMsg = emailError?.message;
       console.error(`❌ [ADMIN RESET] Failed to send password reset email to ${memberEmail}:`, emailError);

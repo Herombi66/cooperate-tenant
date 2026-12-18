@@ -55,7 +55,7 @@ class EmailService {
   /**
    * Send a single email directly via Gmail Nodemailer
    */
-  async sendEmail({ to, subject, template, context, text, attachments = [], replyTo, headers, tags }) {
+  async sendEmail({ to, subject, template, context, text, attachments = [], replyTo, headers, tags, fromName }) {
     if (!this.transporter) {
       this.createTransporter();
     }
@@ -70,9 +70,9 @@ class EmailService {
       }
     }
 
-    const senderName = config.from?.name || 'FMCK SMCS';
+    const senderName = fromName || context?.cooperative_name || config.from?.name || 'Cooperative Society';
     const senderAddress = config.from?.address || config.smtp?.auth?.user || 'fmcksmcs@gmail.com';
-    const formattedFrom = `"${senderName}" <${senderAddress}>`;
+    const formattedFrom = `"${senderName.replace(/"/g, '')}" <${senderAddress}>`;
 
     const mailOptions = {
       from: formattedFrom,
@@ -81,12 +81,12 @@ class EmailService {
       text: text || 'Please view this email in a HTML compatible client.',
       html: html,
       attachments,
-      replyTo: replyTo || senderAddress,
+      replyTo: replyTo || context?.support_email || senderAddress,
       headers: headers
     };
 
     try {
-      console.log(`📧 [EmailService] Sending via Gmail to ${to}: "${subject}"...`);
+      console.log(`📧 [EmailService] Sending via Gmail as "${senderName}" to ${to}: "${subject}"...`);
       const info = await this.transporter.sendMail(mailOptions);
       console.log(`✅ [EmailService] Sent successfully via Gmail to ${to} (MessageId: ${info.messageId})`);
       this.isSmtpConnected = true;
@@ -133,33 +133,100 @@ class EmailService {
   }
 
   /**
-   * Helper to resolve tenant details (name, id, support email, phone)
+   * Helper to resolve real per-tenant details (name, domain, support email, phone) from DB
    */
-  resolveTenantInfo(tenantId = 'fmcksmcs') {
-    const tid = (tenantId || 'fmcksmcs').toString().toLowerCase().trim();
-    const isFmck = tid === 'fmcksmcs' || tid === 'fmck' || tid === 'default';
+  async resolveTenantInfo(tenantId = 'fmcksmcs', requestOrigin = null) {
+    const rawTid = (tenantId || 'fmcksmcs').toString().toLowerCase().trim();
+    const tid = rawTid || 'fmcksmcs';
+    const isFmck = tid === 'fmcksmcs' || tid === 'fmck';
+
+    let tenantRecord = null;
+    let tenantCfg = {};
+
+    try {
+      const models = require('../models');
+      const Tenant = models?.Tenant;
+      const Settings = models?.Settings;
+
+      if (Tenant && typeof Tenant.findByPk === 'function') {
+        tenantRecord = await Tenant.findByPk(tid);
+      }
+
+      if (Settings && typeof Settings.findOne === 'function') {
+        const cfgRow = await Settings.findOne({
+          where: { key: `tenant:${tid}:config` }
+        });
+        if (cfgRow && cfgRow.value) {
+          tenantCfg = typeof cfgRow.value === 'string' ? JSON.parse(cfgRow.value) : cfgRow.value;
+        }
+      }
+    } catch (err) {
+      console.warn(`⚠️ [EmailService] Could not load DB tenant info for "${tid}":`, err.message);
+    }
+
+    const resolvedName =
+      tenantCfg.cooperative_name ||
+      tenantRecord?.name ||
+      (isFmck ? (config.from?.name || 'FMCK SMCS') : `${tid.toUpperCase()} Cooperative Society`);
+
+    const resolvedSupportEmail =
+      tenantCfg.contact_email ||
+      (isFmck ? (config.support?.email || config.smtp?.auth?.user || 'fmcksmcs@gmail.com') : `support@${tenantRecord?.domain || `${tid}.com`}`);
+
+    const resolvedSupportPhone =
+      tenantCfg.support_phone ||
+      tenantCfg.contact_phone ||
+      (isFmck ? (config.support?.phone || '+234 810 588 0201') : '');
 
     return {
-      tenantId: isFmck ? 'fmcksmcs' : tid,
-      name: isFmck ? (config.from?.name || 'FMCK SMCS') : (config.from?.name || 'Cooperative Society'),
-      supportEmail: config.support?.email || config.smtp?.auth?.user || 'fmcksmcs@gmail.com',
-      supportPhone: config.support?.phone || '+234 810 588 0201'
+      tenantId: tid,
+      name: resolvedName,
+      domain: tenantRecord?.domain || null,
+      subdomain: tenantRecord?.subdomain || null,
+      contactWebsite: tenantCfg.contact_website || null,
+      supportEmail: resolvedSupportEmail,
+      supportPhone: resolvedSupportPhone,
+      requestOrigin: requestOrigin || null
     };
   }
 
   /**
-   * Helper to construct tenant-aware portal URLs
+   * Helper to construct tenant-aware portal URLs without leaking another tenant's live domain
    */
-  getPortalUrl(pathname = '/login', tenantId = 'fmcksmcs') {
-    const tid = (tenantId || 'fmcksmcs').toString().toLowerCase().trim();
-    const targetTenant = (tid === 'default' || !tid) ? 'fmcksmcs' : tid;
+  getPortalUrl(pathname = '/login', tenantIdOrInfo = 'fmcksmcs', requestOrigin = null) {
+    const info = typeof tenantIdOrInfo === 'object' && tenantIdOrInfo !== null
+      ? tenantIdOrInfo
+      : { tenantId: tenantIdOrInfo || 'fmcksmcs', domain: null, requestOrigin };
+
+    const targetTenant = (info.tenantId || 'fmcksmcs').toString().toLowerCase().trim() || 'fmcksmcs';
     const isFmck = targetTenant === 'fmcksmcs' || targetTenant === 'fmck';
+    const origin = (requestOrigin || info.requestOrigin || '').replace(/\/+$/, '');
+    const isLocalOrigin = origin.includes('localhost') || origin.includes('127.0.0.1');
 
-    let base = (config.urls?.memberPortal || process.env.FRONTEND_URL || process.env.APP_URL || 'https://www.fmcksmcs.com').replace(/\/+$/, '');
+    let base = '';
 
-    // For FMCKSMCS, never expose internal ports or raw server IP addresses
-    if (isFmck || base.includes('209.38.106.28') || base.includes(':8080') || base.includes(':3000') || base.includes('localhost') || base.includes('imanmcs.com')) {
-      base = 'https://www.fmcksmcs.com';
+    // 1. If the request originated from localhost dev, link back to that dev portal with ?tenant=<id>
+    if (isLocalOrigin && origin) {
+      base = origin;
+    }
+    // 2. If this tenant has its own configured custom domain (e.g. www.fmcksmcs.com or custom domain), use it
+    else if (info.domain && !info.domain.includes('localhost') && !info.domain.includes('209.38.106.28')) {
+      base = info.domain.startsWith('http') ? info.domain.replace(/\/+$/, '') : `https://${info.domain.replace(/\/+$/, '')}`;
+    }
+    // 3. Otherwise if we know the live request Origin (the multi-tenant host the admin used), use it
+    else if (origin && origin.startsWith('http') && !origin.includes('209.38.106.28')) {
+      base = origin;
+    }
+    // 4. Fallback to configured FRONTEND_URL / APP_URL
+    else {
+      const envBase = (process.env.FRONTEND_URL || process.env.APP_URL || config.urls?.memberPortal || '').split(',')[0].trim().replace(/\/+$/, '');
+      if (isFmck) {
+        base = 'https://www.fmcksmcs.com';
+      } else if (envBase && !envBase.includes('209.38.106.28')) {
+        base = envBase;
+      } else {
+        base = 'https://www.fmcksmcs.com';
+      }
     }
 
     const cleanPath = pathname.startsWith('/') ? pathname : `/${pathname}`;
@@ -168,7 +235,7 @@ class EmailService {
   }
 
   generateFallbackHtml(templateName, context = {}) {
-    const orgName = context.cooperative_name || config.from?.name || 'FMCK SMCS';
+    const orgName = context.cooperative_name || config.from?.name || 'Cooperative Society';
     const fields = Object.entries(context)
       .filter(([k, v]) => v && typeof v !== 'object' && !['current_year', 'support_email', 'support_phone'].includes(k))
       .map(([k, v]) => `<tr><td style="padding:10px;font-weight:bold;color:#475569;border-bottom:1px solid #f1f5f9;text-transform:capitalize;">${k.replace(/_/g, ' ')}:</td><td style="padding:10px;color:#0f172a;border-bottom:1px solid #f1f5f9;word-break:break-all;">${v}</td></tr>`)
@@ -192,7 +259,7 @@ class EmailService {
         ` : ''}
         <div style="border-top: 1px solid #e2e8f0; padding-top: 16px; margin-top: 24px; font-size: 12px; color: #94a3b8; text-align: center;">
           <p style="margin: 0 0 4px 0;">© ${new Date().getFullYear()} ${orgName}. All rights reserved.</p>
-          <p style="margin: 0;">Support: ${config.support?.email || 'fmcksmcs@gmail.com'}</p>
+          <p style="margin: 0;">Support: ${context.support_email || config.support?.email || 'support@cooperative.org'}</p>
         </div>
       </div>
     `;
@@ -201,12 +268,12 @@ class EmailService {
   // ==================== SPECIFIC EMAIL METHODS ====================
 
   // 1. WELCOME EMAIL
-  async sendWelcomeEmail(member, password, tenantId = null) {
+  async sendWelcomeEmail(member, password, tenantId = null, requestOrigin = null) {
     const { name, email, psn } = member;
     const tid = tenantId || member.tenant_id || member.tenantId || 'fmcksmcs';
-    const tenantInfo = this.resolveTenantInfo(tid);
-    const portalLoginUrl = this.getPortalUrl('/login', tenantInfo.tenantId);
-    
+    const tenantInfo = await this.resolveTenantInfo(tid, requestOrigin);
+    const portalLoginUrl = this.getPortalUrl('/login', tenantInfo, requestOrigin);
+
     const context = {
       recipient_name: name,
       member_name: name,
@@ -232,6 +299,7 @@ class EmailService {
       subject: `Welcome to ${tenantInfo.name} - Membership Approved!`,
       template: 'welcome',
       context: context,
+      fromName: tenantInfo.name,
       replyTo: tenantInfo.supportEmail,
       tags: ['welcome', 'registration']
     });
@@ -244,12 +312,12 @@ class EmailService {
   }
 
   // 2. ROLE ASSIGNMENT
-  async sendRoleAssignmentEmail(member, roleDetails, tenantId = null) {
+  async sendRoleAssignmentEmail(member, roleDetails, tenantId = null, requestOrigin = null) {
     const { name, email, psn } = member;
     const { role, username, password } = roleDetails;
     const tid = tenantId || member.tenant_id || member.tenantId || 'fmcksmcs';
-    const tenantInfo = this.resolveTenantInfo(tid);
-    const portalLoginUrl = this.getPortalUrl('/login', tenantInfo.tenantId);
+    const tenantInfo = await this.resolveTenantInfo(tid, requestOrigin);
+    const portalLoginUrl = this.getPortalUrl('/login', tenantInfo, requestOrigin);
 
     const context = {
       full_name: name.toUpperCase(),
@@ -273,6 +341,7 @@ class EmailService {
       subject: `${tenantInfo.name} - Official Account Creation: ${role.toUpperCase()} Role Assigned`,
       template: 'role_assignment',
       context: context,
+      fromName: tenantInfo.name,
       replyTo: tenantInfo.supportEmail,
       tags: ['role_assignment', role.toLowerCase()]
     });
@@ -285,12 +354,12 @@ class EmailService {
   }
 
   // 3. ADMIN PASSWORD RESET
-  async sendAdminPasswordResetEmail(member, newPassword, adminName = "System Administrator", tenantId = null) {
+  async sendAdminPasswordResetEmail(member, newPassword, adminName = "System Administrator", tenantId = null, requestOrigin = null) {
     const memberName = member.name || member.membershipApplication?.name || member.fullName || member.email || 'Member';
     const memberEmail = member.email || member.membershipApplication?.email;
     const tid = tenantId || member.tenant_id || member.membershipApplication?.tenant_id || 'fmcksmcs';
-    const tenantInfo = this.resolveTenantInfo(tid);
-    const portalLoginUrl = this.getPortalUrl('/login', tenantInfo.tenantId);
+    const tenantInfo = await this.resolveTenantInfo(tid, requestOrigin);
+    const portalLoginUrl = this.getPortalUrl('/login', tenantInfo, requestOrigin);
 
     if (!memberEmail) {
       console.error('❌ [EmailService] sendAdminPasswordResetEmail failed: no email found for member', member);
@@ -317,6 +386,7 @@ class EmailService {
       subject: `🔐 ${tenantInfo.name} - Administrator Password Reset for ${memberName.split(' ')[0]}`,
       template: 'admin_password_reset',
       context: context,
+      fromName: tenantInfo.name,
       replyTo: tenantInfo.supportEmail,
       tags: ['admin_password_reset', 'security']
     });
@@ -329,11 +399,11 @@ class EmailService {
   }
 
   // 4. LOAN DISBURSEMENT
-  async sendLoanDisbursementEmail(member, loanDetails, tenantId = null) {
+  async sendLoanDisbursementEmail(member, loanDetails, tenantId = null, requestOrigin = null) {
     const { name, email } = member;
     const { loanId, loanAmount, disbursedAmount } = loanDetails;
     const tid = tenantId || member.tenant_id || member.tenantId || 'fmcksmcs';
-    const tenantInfo = this.resolveTenantInfo(tid);
+    const tenantInfo = await this.resolveTenantInfo(tid, requestOrigin);
 
     const context = {
       member_name: name,
@@ -355,6 +425,7 @@ class EmailService {
       subject: `🎉 ${tenantInfo.name} - Loan #${loanId} Disbursed Successfully`,
       template: 'loan_disbursement',
       context: context,
+      fromName: tenantInfo.name,
       replyTo: tenantInfo.supportEmail,
       tags: ['loan_disbursement', `loan_${loanId}`]
     });
@@ -367,12 +438,12 @@ class EmailService {
   }
 
   // 5. GUARANTOR NOTIFICATION (Loan application uses their PSN)
-  async sendGuarantorNotificationEmail(grantor, loanDetails, tenantId = null) {
+  async sendGuarantorNotificationEmail(grantor, loanDetails, tenantId = null, requestOrigin = null) {
     const { name, email } = grantor;
     const { loanId, loanAmount } = loanDetails;
     const tid = tenantId || grantor.tenant_id || grantor.tenantId || 'fmcksmcs';
-    const tenantInfo = this.resolveTenantInfo(tid);
-    const portalLoginUrl = this.getPortalUrl('/login', tenantInfo.tenantId);
+    const tenantInfo = await this.resolveTenantInfo(tid, requestOrigin);
+    const portalLoginUrl = this.getPortalUrl('/login', tenantInfo, requestOrigin);
 
     if (!email) {
       console.warn('📧 [EmailService] Skipping guarantor notification email - no email on file');
@@ -413,6 +484,7 @@ ${tenantInfo.supportEmail}
       template: 'guarantor_request',
       context: context,
       text: text,
+      fromName: tenantInfo.name,
       replyTo: tenantInfo.supportEmail,
       tags: ['guarantor_request', `loan_${loanId}`]
     });
@@ -425,11 +497,11 @@ ${tenantInfo.supportEmail}
   }
 
   // 6. COMPLAINT CONFIRMATION
-  async sendComplaintConfirmationEmail(member, complaintDetails, tenantId = null) {
+  async sendComplaintConfirmationEmail(member, complaintDetails, tenantId = null, requestOrigin = null) {
     const { name, email } = member;
     const { ticketId, category, priority, description } = complaintDetails;
     const tid = tenantId || member.tenant_id || member.tenantId || 'fmcksmcs';
-    const tenantInfo = this.resolveTenantInfo(tid);
+    const tenantInfo = await this.resolveTenantInfo(tid, requestOrigin);
 
     const priorityColors = {
       'High': '#dc3545',
@@ -447,7 +519,7 @@ ${tenantInfo.supportEmail}
       complaint_text: description,
       response_time: '24 hours',
       resolution_time: '5-7 working days',
-      track_link: this.getPortalUrl(`/support/tickets/${ticketId}`, tenantInfo.tenantId),
+      track_link: this.getPortalUrl(`/support/tickets/${ticketId}`, tenantInfo, requestOrigin),
       cooperative_name: tenantInfo.name,
       tenant_id: tenantInfo.tenantId,
       support_email: tenantInfo.supportEmail,
@@ -460,6 +532,7 @@ ${tenantInfo.supportEmail}
       subject: `✅ ${tenantInfo.name} - Complaint #${ticketId} Received`,
       template: 'complaint_confirmation',
       context: context,
+      fromName: tenantInfo.name,
       replyTo: tenantInfo.supportEmail,
       tags: ['complaint', `priority_${priority.toLowerCase()}`]
     });
@@ -472,12 +545,12 @@ ${tenantInfo.supportEmail}
   }
 
   // 7. ADMIN COMPLAINT ALERT
-  async sendNewComplaintAlertToAdmin(admin, complaint, member, tenantId = null) {
+  async sendNewComplaintAlertToAdmin(admin, complaint, member, tenantId = null, requestOrigin = null) {
     const { name: adminName, email: adminEmail } = admin.membershipApplication || admin;
     const { name: memberName } = member.membershipApplication || member;
     const { tracking_id, title, category, priority, description } = complaint;
     const tid = tenantId || admin.tenant_id || member.tenant_id || 'fmcksmcs';
-    const tenantInfo = this.resolveTenantInfo(tid);
+    const tenantInfo = await this.resolveTenantInfo(tid, requestOrigin);
 
     const context = {
       admin_name: adminName,
@@ -488,7 +561,7 @@ ${tenantInfo.supportEmail}
       priority: priority,
       description: description,
       submission_date: new Date().toLocaleString('en-NG'),
-      admin_link: this.getPortalUrl(`/admin/complaints/${complaint.id}`, tenantInfo.tenantId),
+      admin_link: this.getPortalUrl(`/admin/complaints/${complaint.id}`, tenantInfo, requestOrigin),
       cooperative_name: tenantInfo.name,
       tenant_id: tenantInfo.tenantId,
       support_email: tenantInfo.supportEmail,
@@ -498,9 +571,10 @@ ${tenantInfo.supportEmail}
 
     const result = await this.sendEmail({
       to: adminEmail,
-      subject: `🚨 NEW COMPLAINT: [${priority.toUpperCase()}] ${title} (${tracking_id})`,
+      subject: `🚨 ${tenantInfo.name} - NEW COMPLAINT: [${priority.toUpperCase()}] ${title} (${tracking_id})`,
       template: 'admin_complaint_alert',
       context: context,
+      fromName: tenantInfo.name,
       replyTo: tenantInfo.supportEmail,
       tags: ['admin_alert', 'complaint', priority.toLowerCase()]
     });
@@ -509,16 +583,16 @@ ${tenantInfo.supportEmail}
   }
 
   // 8. PASSWORD RESET (User initiated or admin generated)
-  async sendPasswordResetEmail(member, resetToken, tenantId = null) {
+  async sendPasswordResetEmail(member, resetToken, tenantId = null, requestOrigin = null) {
     const memberName = member.name || member.membershipApplication?.name || member.fullName || member.email || 'Member';
     const memberEmail = member.email || member.membershipApplication?.email;
     const tid = tenantId || member.tenant_id || member.membershipApplication?.tenant_id || 'fmcksmcs';
-    const tenantInfo = this.resolveTenantInfo(tid);
+    const tenantInfo = await this.resolveTenantInfo(tid, requestOrigin);
 
     // If resetToken looks like a temporary raw password rather than a hash/token (e.g. 16 hex chars from admin reset)
     const isTempPassword = typeof resetToken === 'string' && resetToken.length <= 20 && !resetToken.includes('-');
     if (isTempPassword) {
-      return await this.sendAdminPasswordResetEmail(member, resetToken, "System Administrator", tid);
+      return await this.sendAdminPasswordResetEmail(member, resetToken, "System Administrator", tid, requestOrigin);
     }
 
     if (!memberEmail) {
@@ -527,7 +601,7 @@ ${tenantInfo.supportEmail}
     }
 
     const firstName = (memberName || 'Member').split(' ')[0] || memberName;
-    const resetLink = this.getPortalUrl(`/reset-password?token=${resetToken}&email=${encodeURIComponent(memberEmail)}`, tenantInfo.tenantId);
+    const resetLink = this.getPortalUrl(`/reset-password?token=${resetToken}&email=${encodeURIComponent(memberEmail)}`, tenantInfo, requestOrigin);
 
     const context = {
       first_name: firstName.toUpperCase(),
@@ -548,13 +622,14 @@ ${tenantInfo.supportEmail}
         subject: `${tenantInfo.name} - Password Reset Request`,
         template: 'password_reset',
         context: context,
+        fromName: tenantInfo.name,
         replyTo: tenantInfo.supportEmail
       });
       return result;
     } catch (templateError) {
       console.warn(`⚠️ [EmailService] Password reset template error, falling back to text: ${templateError.message}`);
       const text = `
-Dear ${name},
+Dear ${memberName},
 
 You received a password reset request for your account on ${tenantInfo.name}.
 
@@ -568,20 +643,21 @@ ${tenantInfo.supportEmail}
       `;
 
       return await this.sendEmail({
-        to: email,
+        to: memberEmail,
         subject: `${tenantInfo.name} - Password Reset Request`,
         text: text,
+        fromName: tenantInfo.name,
         replyTo: tenantInfo.supportEmail
       });
     }
   }
 
   // 9. APPLICATION UNDER REVIEW EMAIL
-  async sendUnderReviewEmail(application, tenantId = null) {
+  async sendUnderReviewEmail(application, tenantId = null, requestOrigin = null) {
     const { name, email, psn } = application;
     const tid = tenantId || application.tenant_id || application.tenantId || 'fmcksmcs';
-    const tenantInfo = this.resolveTenantInfo(tid);
-    const portalLoginUrl = this.getPortalUrl('/login', tenantInfo.tenantId);
+    const tenantInfo = await this.resolveTenantInfo(tid, requestOrigin);
+    const portalLoginUrl = this.getPortalUrl('/login', tenantInfo, requestOrigin);
 
     const context = {
       recipient_name: name,
@@ -620,17 +696,18 @@ ${tenantInfo.supportEmail}
       subject: `${tenantInfo.name} - Membership Application Under Review`,
       context: context,
       text: text,
+      fromName: tenantInfo.name,
       replyTo: tenantInfo.supportEmail,
       tags: ['application', 'under_review']
     });
   }
 
   // 10. APPLICATION REJECTION EMAIL
-  async sendRejectionEmail(application, rejectionReason = '', tenantId = null) {
+  async sendRejectionEmail(application, rejectionReason = '', tenantId = null, requestOrigin = null) {
     const { name, email, psn } = application;
     const tid = tenantId || application.tenant_id || application.tenantId || 'fmcksmcs';
-    const tenantInfo = this.resolveTenantInfo(tid);
-    const portalLoginUrl = this.getPortalUrl('/login', tenantInfo.tenantId);
+    const tenantInfo = await this.resolveTenantInfo(tid, requestOrigin);
+    const portalLoginUrl = this.getPortalUrl('/login', tenantInfo, requestOrigin);
 
     const context = {
       recipient_name: name,
@@ -670,6 +747,7 @@ ${tenantInfo.supportEmail}
       subject: `${tenantInfo.name} - Membership Application Status Update`,
       context: context,
       text: text,
+      fromName: tenantInfo.name,
       replyTo: tenantInfo.supportEmail,
       tags: ['application', 'rejected']
     });

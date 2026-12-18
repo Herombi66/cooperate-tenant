@@ -385,8 +385,10 @@ const ApplyForLoan: React.FC = () => {
       if (requireCoverage && loanType !== 'emergency') {
         const reqAmount = parseFloat(formData.amount) || 0;
         const requiredCoverage = (reqAmount * coveragePct) / 100;
-        if (totalGSavings < requiredCoverage) {
-          toast.error(`Combined guarantor savings (₦${totalGSavings.toLocaleString()}) are less than the required ₦${requiredCoverage.toLocaleString()}. Add another guarantor or reduce the loan amount.`);
+        const applicantSavings = Number(memberData?.totalSavings ?? eligibilityData?.totals?.savings ?? 0) || 0;
+        const cumulativeSavings = applicantSavings + totalGSavings;
+        if (cumulativeSavings < requiredCoverage) {
+          toast.error(`Cumulative savings (You: ₦${applicantSavings.toLocaleString()} + Guarantors: ₦${totalGSavings.toLocaleString()} = ₦${cumulativeSavings.toLocaleString()}) are less than the required ₦${requiredCoverage.toLocaleString()}. Add another guarantor or reduce the loan amount.`);
           return;
         }
       }
@@ -1200,14 +1202,16 @@ const ApplyForLoan: React.FC = () => {
                     </button>
 
                     {requireCoverage && loanType !== 'emergency' && (() => {
+                      const applicantSavings = Number(memberData?.totalSavings ?? eligibilityData?.totals?.savings ?? 0) || 0;
                       const totalGSavings =
                         (grantorValidation.status === 'valid' ? (grantorValidation.qualifyingSavings || 0) : 0) +
                         additionalGuarantors.reduce((sum, g) => sum + (g.status === 'valid' ? (g.qualifyingSavings || 0) : 0), 0);
+                      const cumulativeSavings = applicantSavings + totalGSavings;
                       const reqCoverage = ((parseFloat(formData.amount) || 0) * coveragePct) / 100;
-                      const ok = totalGSavings >= reqCoverage;
+                      const ok = cumulativeSavings >= reqCoverage;
                       return (
                         <div className={`text-xs font-semibold px-3 py-1.5 rounded-lg border ${ok ? 'bg-green-50 border-green-200 text-green-800' : 'bg-amber-50 border-amber-200 text-amber-800'}`}>
-                          Accumulated Guarantor Savings: ₦{totalGSavings.toLocaleString()} / Required ({coveragePct}%): ₦{reqCoverage.toLocaleString()}
+                          Cumulative Savings (You: ₦{applicantSavings.toLocaleString()} + Guarantors: ₦{totalGSavings.toLocaleString()}): ₦{cumulativeSavings.toLocaleString()} / Required ({coveragePct}%): ₦{reqCoverage.toLocaleString()}
                         </div>
                       );
                     })()}
