@@ -2,6 +2,12 @@ import { createContext, useContext, useState, useEffect, ReactNode, FC, useRef }
 import axios, { AxiosResponse, AxiosError, InternalAxiosRequestConfig } from 'axios';
 import { toast } from 'react-hot-toast';
 
+export interface LinkedRoleAccount {
+  id: string;
+  role: string;
+  isDefaultPassword?: boolean;
+}
+
 // Interface for User
 interface User {
   id: string;
@@ -9,6 +15,7 @@ interface User {
   name: string;
   email: string;
   role: string;
+  availableRoles?: LinkedRoleAccount[];
   tenant_id?: string;
   tenantId?: string;
   canCreateAnimalRequests?: boolean;
@@ -29,6 +36,7 @@ interface AuthContextType {
   isLoading: boolean;
   isAuthenticated: boolean;
   login: (psn: string, password: string) => Promise<void>;
+  switchRole: (targetRole: string, targetUserId?: string) => Promise<void>;
   logout: (options?: { reason?: 'manual' | 'idle' | 'expired'; suppressToast?: boolean; tenantId?: string }) => void;
   changePassword: (currentPassword: string, newPassword: string) => Promise<void>;
   refreshUser: () => Promise<void>;
@@ -203,6 +211,12 @@ export const AuthProvider: FC<{ children: ReactNode }> = ({ children }) => {
         
         console.log('👤 User profile received:', userData);
         
+        const rawRoles = Array.isArray(userData.available_roles) ? userData.available_roles : [];
+        const availableRoles: LinkedRoleAccount[] = rawRoles.map((r: any) => ({
+          id: String(r.id),
+          role: String(r.role),
+          isDefaultPassword: Boolean(r.is_default_password)
+        }));
         const tenantId = userData.tenant_id || userData.tenantId;
         const userObj = {
           id: userData.id?.toString() || '1',
@@ -210,6 +224,7 @@ export const AuthProvider: FC<{ children: ReactNode }> = ({ children }) => {
           name: userData.name || 'Admin User',
           email: userData.email || 'admin@example.com',
           role: userData.role || 'admin',
+          availableRoles,
           tenant_id: tenantId,
           tenantId: tenantId,
           canCreateAnimalRequests: userData.can_create_animal_requests || userData.canCreateAnimalRequests || false,
@@ -304,6 +319,12 @@ export const AuthProvider: FC<{ children: ReactNode }> = ({ children }) => {
       sessionStorage.removeItem('bylaw_modal_dismissed');
       console.log('💾 Token stored in localStorage');
       
+      const rawRoles = Array.isArray(userData?.available_roles) ? userData.available_roles : [];
+      const availableRoles: LinkedRoleAccount[] = rawRoles.map((r: any) => ({
+        id: String(r.id),
+        role: String(r.role),
+        isDefaultPassword: Boolean(r.is_default_password)
+      }));
       const tenantId = userData?.tenant_id || userData?.tenantId;
       // Create user object
       const userObj = {
@@ -312,6 +333,7 @@ export const AuthProvider: FC<{ children: ReactNode }> = ({ children }) => {
         name: userData?.name || 'User',
         email: userData?.email || '',
         role: userData?.role || 'user',
+        availableRoles,
         tenant_id: tenantId,
         tenantId: tenantId,
         isDefaultPassword: userData?.is_default_password || userData?.isDefaultPassword || false,
@@ -358,6 +380,68 @@ export const AuthProvider: FC<{ children: ReactNode }> = ({ children }) => {
       
       toast.error(message);
       throw new Error(message);
+    }
+  };
+
+  const switchRole = async (targetRole: string, targetUserId?: string): Promise<void> => {
+    try {
+      const response = await axiosInstance.post('/auth/switch-role', {
+        target_role: targetRole,
+        ...(targetUserId ? { target_user_id: targetUserId } : {})
+      });
+      const token = response.data?.access_token || response.data?.token;
+      const userData = response.data?.user;
+      if (!token || !userData) {
+        throw new Error(response.data?.message || 'Failed to switch role');
+      }
+
+      const rawRoles = Array.isArray(userData.available_roles) ? userData.available_roles : [];
+      const availableRoles: LinkedRoleAccount[] = rawRoles.map((r: any) => ({
+        id: String(r.id),
+        role: String(r.role),
+        isDefaultPassword: Boolean(r.is_default_password)
+      }));
+      const tenantId = userData.tenant_id || userData.tenantId;
+      const userObj: User = {
+        id: userData.id?.toString() || '1',
+        psn: userData.psn || user?.psn || '',
+        name: userData.name || user?.name || 'User',
+        email: userData.email || user?.email || '',
+        role: userData.role || targetRole,
+        availableRoles,
+        tenant_id: tenantId,
+        tenantId: tenantId,
+        canCreateAnimalRequests: userData.can_create_animal_requests || userData.canCreateAnimalRequests || false,
+        isDefaultPassword: Boolean(userData.is_default_password || userData.isDefaultPassword),
+        profileCompleted: userData.profile_completed !== undefined ? Boolean(userData.profile_completed) : true,
+        bylawAccepted: Boolean(userData.bylaw_accepted),
+        membershipCategory: userData.membership_category || 'napps_member',
+        nin: userData.nin || null,
+        bvn: userData.bvn || null,
+        supportingDocumentUrl: userData.supporting_document_url || null,
+        status: userData.status || 'active',
+        profileImage: userData.profile_image || userData.profileImage
+      };
+
+      localStorage.setItem('token', token);
+      localStorage.setItem('user', JSON.stringify(userObj));
+      if (tenantId) {
+        localStorage.setItem('tenant_id', tenantId);
+        localStorage.setItem('previewTenantId', tenantId);
+      }
+
+      setUser(userObj);
+      setIsAuthenticated(true);
+      const roleLabel = targetRole.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+      toast.success(`Switched to ${roleLabel}`);
+
+      setTimeout(() => {
+        window.location.href = '/dashboard';
+      }, 250);
+    } catch (error: any) {
+      const msg = error?.response?.data?.message || error?.message || 'Failed to switch role';
+      toast.error(msg);
+      throw new Error(msg);
     }
   };
 
@@ -599,7 +683,8 @@ export const AuthProvider: FC<{ children: ReactNode }> = ({ children }) => {
       user, 
       isLoading, 
       isAuthenticated,
-      login, 
+      login,
+      switchRole,
       logout, 
       changePassword, 
       refreshUser 

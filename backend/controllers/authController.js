@@ -3,7 +3,59 @@ const jwt = require('jsonwebtoken');
 const { Op } = require('sequelize');
 const { User, MembershipApplication, ActivityLog } = require('../models');
 
-const buildProfilePayload = (user, application) => {
+const formatRoleSortWeight = (role) => (role === 'member' ? 0 : 1);
+
+const getLinkedRoleAccounts = async (user) => {
+  if (!user?.membership_application_id) {
+    return [{
+      id: user.id,
+      role: user.role,
+      is_default_password: Boolean(user.is_default_password)
+    }];
+  }
+  try {
+    const linked = await User.findAll({
+      where: {
+        membership_application_id: user.membership_application_id,
+        tenant_id: user.tenant_id,
+        status: 'active',
+        deleted_at: null
+      },
+      attributes: ['id', 'role', 'status', 'is_default_password'],
+      skipTenant: true
+    });
+    const deduped = [];
+    const seen = new Set();
+    for (const acc of linked) {
+      if (!seen.has(acc.role)) {
+        seen.add(acc.role);
+        deduped.push({
+          id: acc.id,
+          role: acc.role,
+          is_default_password: Boolean(acc.is_default_password)
+        });
+      }
+    }
+    deduped.sort((a, b) => {
+      const w = formatRoleSortWeight(a.role) - formatRoleSortWeight(b.role);
+      return w !== 0 ? w : String(a.role).localeCompare(String(b.role));
+    });
+    return deduped.length > 0 ? deduped : [{
+      id: user.id,
+      role: user.role,
+      is_default_password: Boolean(user.is_default_password)
+    }];
+  } catch (err) {
+    console.warn('⚠️ Failed to load linked role accounts:', err.message);
+    return [{
+      id: user.id,
+      role: user.role,
+      is_default_password: Boolean(user.is_default_password)
+    }];
+  }
+};
+
+const buildProfilePayload = (user, application, availableRoles = null) => {
   const profile = application
     ? {
         membership_application_id: application.id,
@@ -60,6 +112,9 @@ const buildProfilePayload = (user, application) => {
     email,
     role: user.role,
     additional_role: user.additional_role || null,
+    available_roles: Array.isArray(availableRoles) && availableRoles.length > 0
+      ? availableRoles
+      : [{ id: user.id, role: user.role, is_default_password: Boolean(user.is_default_password) }],
     tenant_id: user.tenant_id,
     tenantId: user.tenant_id,
     can_liquidate_loans: user.can_liquidate_loans,
@@ -261,12 +316,14 @@ const login = async (req, res) => {
       { expiresIn: '24h' }
     );
 
+    const availableRoles = await getLinkedRoleAccounts(user);
+
     // Return success response
     res.json({
       success: true,
       message: 'Login successful',
       access_token: token,
-      user: buildProfilePayload(user, application)
+      user: buildProfilePayload(user, application, availableRoles)
     });
 
   } catch (error) {
@@ -311,9 +368,11 @@ const getProfile = async (req, res) => {
       });
     }
 
+    const availableRoles = await getLinkedRoleAccounts(user);
+
     res.json({
       success: true,
-      user: buildProfilePayload(user, application)
+      user: buildProfilePayload(user, application, availableRoles)
     });
 
   } catch (error) {
@@ -712,6 +771,121 @@ const acceptBylaw = async (req, res) => {
   }
 };
 
+const switchRole = async (req, res) => {
+  try {
+    if (!req.user?.id) {
+      return res.status(401).json({
+        success: false,
+        message: 'Authentication required'
+      });
+    }
+
+    const { target_role, target_user_id } = req.body || {};
+    if (!target_role && !target_user_id) {
+      return res.status(400).json({
+        success: false,
+        message: 'target_role or target_user_id is required'
+      });
+    }
+
+    const currentUser = await User.findByPk(req.user.id, {
+      include: [{
+        model: MembershipApplication,
+        as: 'membershipApplication',
+        required: false
+      }],
+      skipTenant: true
+    });
+
+    if (!currentUser || !currentUser.membership_application_id) {
+      return res.status(404).json({
+        success: false,
+        message: 'Current user account not found'
+      });
+    }
+
+    const targetWhere = {
+      membership_application_id: currentUser.membership_application_id,
+      tenant_id: currentUser.tenant_id,
+      status: 'active',
+      deleted_at: null
+    };
+    if (target_user_id) {
+      targetWhere.id = target_user_id;
+    } else {
+      targetWhere.role = String(target_role).trim();
+    }
+
+    const targetUser = await User.findOne({
+      where: targetWhere,
+      include: [{
+        model: MembershipApplication,
+        as: 'membershipApplication',
+        required: false
+      }],
+      skipTenant: true
+    });
+
+    if (!targetUser) {
+      return res.status(403).json({
+        success: false,
+        message: 'You do not have an active linked account with that role'
+      });
+    }
+
+    // If switching from an account with a custom password to a linked account still using an untouched default password,
+    // synchronize the custom password hash so the member is not trapped on the change-password screen and can log in consistently.
+    if (
+      !currentUser.is_default_password &&
+      targetUser.is_default_password &&
+      currentUser.password_hash
+    ) {
+      await targetUser.update(
+        {
+          password_hash: currentUser.password_hash,
+          is_default_password: false
+        },
+        { skipTenant: true }
+      );
+      targetUser.is_default_password = false;
+    }
+
+    if (!process.env.JWT_SECRET) {
+      return res.status(500).json({
+        success: false,
+        message: 'Internal server configuration error'
+      });
+    }
+
+    const application = targetUser.membershipApplication || currentUser.membershipApplication;
+    const token = jwt.sign(
+      {
+        id: targetUser.id,
+        psn: application?.psn || req.user.psn,
+        role: targetUser.role,
+        tenant_id: targetUser.tenant_id
+      },
+      process.env.JWT_SECRET,
+      { expiresIn: '24h' }
+    );
+
+    const availableRoles = await getLinkedRoleAccounts(targetUser);
+
+    return res.json({
+      success: true,
+      message: `Switched role to ${targetUser.role.replace(/_/g, ' ')}`,
+      access_token: token,
+      user: buildProfilePayload(targetUser, application, availableRoles)
+    });
+  } catch (error) {
+    console.error('Switch role error:', error);
+    return res.status(500).json({
+      success: false,
+      message: 'Failed to switch role'
+    });
+  }
+};
+
 module.exports = {
   login,
   getProfile,
@@ -720,5 +894,6 @@ module.exports = {
   logout,
   getCsrfToken,
   logSessionEvent,
-  acceptBylaw
+  acceptBylaw,
+  switchRole
 };

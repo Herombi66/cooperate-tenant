@@ -1,7 +1,7 @@
 const express = require('express');
 const rateLimit = require('express-rate-limit');
 const multer = require('multer');
-const { login, getProfile, updateProfile, changePassword, logout, getCsrfToken, logSessionEvent, acceptBylaw } = require('../controllers/authController');
+const { login, getProfile, updateProfile, changePassword, logout, getCsrfToken, logSessionEvent, acceptBylaw, switchRole } = require('../controllers/authController');
 const { authenticateToken } = require('../middleware/auth');
 
 const router = express.Router();
@@ -64,5 +64,8 @@ router.put('/change-password', authenticateToken, changePassword);
 
 // POST /auth/accept-bylaw - Record member acceptance of cooperative bye-law
 router.post('/accept-bylaw', authenticateToken, acceptBylaw);
+
+// POST /auth/switch-role - Switch between linked role accounts (e.g. Member <-> Assistant Secretary)
+router.post('/switch-role', authenticateToken, switchRole);
 
 module.exports = router;

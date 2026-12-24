@@ -2,7 +2,7 @@ import React from 'react';
 import { NavLink } from 'react-router-dom';
 import {
   Home, Users, CreditCard, TrendingUp,
-  Settings, FileText, ChevronLeft, ChevronRight, Receipt, Upload, UserPlus, Heart, Shield, Bell, X, CheckCircle, Percent, MessageSquare, ShoppingCart, ShieldAlert, Palette, FileSignature
+  Settings, FileText, ChevronLeft, ChevronRight, Receipt, Upload, UserPlus, Heart, Shield, Bell, X, CheckCircle, Percent, MessageSquare, ShoppingCart, ShieldAlert, Palette, FileSignature, ArrowLeftRight
 } from 'lucide-react';
 import { NairaSign } from '../Common/NairaSign';
 import { useAuth } from '../../contexts/AuthContext';
@@ -239,9 +239,10 @@ const executiveNavigationItems: Array<{ name: string; href: string; icon: any }>
 ];
 
 export const Sidebar: React.FC = () => {
-  const { user } = useAuth();
+  const { user, switchRole } = useAuth();
   const { isSidebarOpen, isSidebarCollapsed, toggleSidebarCollapse, closeSidebar } = useLayout();
   const { tenant, hasFeature } = useTenant();
+  const [switchingRole, setSwitchingRole] = React.useState(false);
 
   const isFmcksmcs = isFmckTenant(tenant);
 
@@ -250,13 +251,13 @@ export const Sidebar: React.FC = () => {
     ? (rawLogo.startsWith('http') || rawLogo.startsWith('/') ? rawLogo : `${API_URL}${rawLogo}`)
     : undefined;
 
-  const { canAccess, isAdmin, isLoading: isPermissionsLoading, permissions, roles } = usePermissions();
+  const { canAccess, isAdmin, permissions, roles } = usePermissions();
 
   const isMember = user?.role === 'member';
   const hasExecutiveRole = !isMember && ((roles && roles.some(r => r !== 'member')) || (user && user.role !== 'member'));
   const isExecutive = !isAdmin && !isMember && hasExecutiveRole;
 
-  // If permissions are still loading and we have no cached permissions, show role static fallback
+  // If permissions have not loaded or are empty, strictly fall back to the role's static navigation list
   const hasLoadedPermissions = Object.keys(permissions).length > 0;
   let rawItems: Array<{ name: string; href: string; icon: any }> = [];
   if (user) {
@@ -266,9 +267,9 @@ export const Sidebar: React.FC = () => {
       // Ordinary members STRICTLY receive only their personal information and self-service items
       rawItems = navigationItems['member'] || [];
     } else if (isExecutive) {
-      rawItems = (isPermissionsLoading && !hasLoadedPermissions)
-        ? (navigationItems[user.role] || executiveNavigationItems)
-        : executiveNavigationItems;
+      rawItems = hasLoadedPermissions
+        ? executiveNavigationItems
+        : (navigationItems[user.role] || []);
     } else {
       rawItems = navigationItems[user.role] || [];
     }
@@ -452,7 +453,55 @@ export const Sidebar: React.FC = () => {
           </button>
         </div>
 
-        <nav data-tour="sidebar-nav" className="mt-4 overflow-y-auto h-[calc(100vh-5rem)]">
+        {(!isSidebarCollapsed || isSidebarOpen) && (user.availableRoles?.length || 0) > 1 && (
+          <div className="px-3 pt-3 pb-1">
+            <div className={cn(
+              "rounded-lg p-1.5 flex flex-wrap gap-1 border",
+              isFmcksmcs
+                ? "bg-gray-50 border-gray-200 dark:bg-white/5 dark:border-border"
+                : "bg-gray-800/80 border-gray-700"
+            )}>
+              {user.availableRoles!.map((acc) => {
+                const isActive = acc.role === user.role;
+                const label = acc.role === 'member'
+                  ? 'Member'
+                  : acc.role.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+                return (
+                  <button
+                    key={acc.id || acc.role}
+                    type="button"
+                    disabled={switchingRole || isActive}
+                    onClick={async () => {
+                      if (isActive || switchingRole) return;
+                      try {
+                        setSwitchingRole(true);
+                        await switchRole(acc.role, acc.id);
+                      } catch {
+                        setSwitchingRole(false);
+                      }
+                    }}
+                    className={cn(
+                      "flex-1 min-w-[45%] inline-flex items-center justify-center gap-1 px-2 py-1.5 rounded-md text-[11px] font-semibold transition-colors truncate",
+                      isActive
+                        ? (isFmcksmcs
+                            ? "bg-[#03490b] text-white shadow-sm"
+                            : "bg-primary-600 text-white shadow-sm")
+                        : (isFmcksmcs
+                            ? "text-gray-600 hover:bg-gray-200/70 dark:text-gray-300 dark:hover:bg-white/10"
+                            : "text-gray-300 hover:bg-gray-700 hover:text-white")
+                    )}
+                    title={`Switch to ${label}`}
+                  >
+                    {!isActive && <ArrowLeftRight className="w-3 h-3 shrink-0 opacity-75" />}
+                    <span className="truncate">{label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        <nav data-tour="sidebar-nav" className="mt-3 overflow-y-auto h-[calc(100vh-8rem)]">
           {items.map((item) => (
             <NavLink
               key={item.name}
