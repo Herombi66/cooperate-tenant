@@ -36,11 +36,13 @@ const emailService = process.env.NODE_ENV === 'test'
 // Helper: load registration and monthly admin fees from Settings with safe defaults
 async function getFeeConfig(tenantSettings) {
   if (tenantSettings) {
+    const autoReg = tenantSettings.auto_deduct_registration_fee !== false;
+    const autoAdmin = tenantSettings.auto_deduct_monthly_admin_fee !== false;
     return {
-      registrationFee: tenantSettings.registration_fee ?? 2000,
-      monthlyAdminFee: tenantSettings.monthly_admin_fee ?? 1000,
-      minimumSavings: tenantSettings.minimum_savings ?? 1000,
-      minimumTargetSavings: tenantSettings.minimum_target_savings ?? 2000
+      registrationFee: autoReg ? Number(tenantSettings.registration_fee ?? 2000) : 0,
+      monthlyAdminFee: autoAdmin ? Number(tenantSettings.monthly_admin_fee ?? 1000) : 0,
+      minimumSavings: Number(tenantSettings.minimum_savings ?? 1000),
+      minimumTargetSavings: Number(tenantSettings.minimum_target_savings ?? 2000)
     };
   }
   try {
@@ -75,17 +77,24 @@ async function determineApplicableFee(userId, options = {}, tenantSettings = nul
   const month = options?.month;
   const year = options?.year;
   const transaction = options?.transaction;
+  const excludeId = options?.excludeId;
 
-  const contributionsCount = await Contribution.count({ where: { user_id: userId }, transaction });
+  const baseWhere = {
+    user_id: userId,
+    status: { [Op.ne]: 'rejected' },
+    ...(excludeId ? { id: { [Op.ne]: excludeId } } : {})
+  };
+
+  const contributionsCount = await Contribution.count({ where: baseWhere, transaction });
   if (contributionsCount === 0) {
-    return { type: 'registration_fee', amount: registrationFee };
+    return { type: registrationFee > 0 ? 'registration_fee' : 'none', amount: registrationFee };
   }
   if (month != null && year != null) {
     const monthInt = parseInt(String(month), 10);
     const yearInt = parseInt(String(year), 10);
     if (Number.isFinite(monthInt) && Number.isFinite(yearInt)) {
       const existingInPeriod = await Contribution.count({
-        where: { user_id: userId, month: monthInt, year: yearInt },
+        where: { ...baseWhere, month: monthInt, year: yearInt },
         transaction
       });
       if (existingInPeriod > 0) {
@@ -93,7 +102,7 @@ async function determineApplicableFee(userId, options = {}, tenantSettings = nul
       }
     }
   }
-  return { type: 'monthly_admin_fee', amount: monthlyAdminFee };
+  return { type: monthlyAdminFee > 0 ? 'monthly_admin_fee' : 'none', amount: monthlyAdminFee };
 }
 
 const ALLOWED_PAYMENT_METHODS = ['bank_transfer', 'salary_deduction'];
@@ -2014,8 +2023,8 @@ const memberUploadContribution = async (req, res) => {
       return res.status(400).json({ success: false, message: 'Amounts cannot be negative.' });
     }
 
-    const totalAmount = savingsAmount + investmentAmount + targetSavingAmount;
-    if (totalAmount <= 0) {
+    const grossAmount = savingsAmount + investmentAmount + targetSavingAmount;
+    if (grossAmount <= 0) {
       return res.status(400).json({ success: false, message: 'Total contribution amount must be greater than 0.' });
     }
 
@@ -2033,30 +2042,65 @@ const memberUploadContribution = async (req, res) => {
       }
     });
 
-    if (existing) {
-      if (existing.status === 'approved') {
-        return res.status(409).json({
-          success: false,
-          message: `Your contribution for ${monthInt}/${yearInt} has already been approved and cannot be modified.`
-        });
-      }
+    if (existing && existing.status === 'approved') {
+      return res.status(409).json({
+        success: false,
+        message: `Your contribution for ${monthInt}/${yearInt} has already been approved and cannot be modified.`
+      });
+    }
 
+    const fee = await determineApplicableFee(
+      userId,
+      { month: monthInt, year: yearInt, excludeId: existing?.id },
+      req.tenantSettings
+    );
+    const curSymbol = req.tenantSettings?.currency_symbol || '₦';
+    if (fee.amount > 0 && grossAmount <= fee.amount) {
+      const feeTitle = fee.type === 'registration_fee' ? 'Registration Fee' : 'Monthly Admin Fee';
+      return res.status(400).json({
+        success: false,
+        message: `Total uploaded amount (${curSymbol}${grossAmount.toLocaleString()}) must exceed the ${feeTitle} of ${curSymbol}${fee.amount.toLocaleString()}.`
+      });
+    }
+
+    const netTotal = Math.round((grossAmount - fee.amount) * 100) / 100;
+    const scaled = scaleBuckets(savingsAmount, investmentAmount, targetSavingAmount, netTotal);
+    const feeLabel =
+      fee.type === 'registration_fee'
+        ? 'Registration / Entrance Fee'
+        : fee.type === 'monthly_admin_fee'
+          ? 'Monthly Admin Fee'
+          : 'None';
+
+    const feeMeta = {
+      gross_amount: grossAmount,
+      fee_type: fee.type,
+      fee_label: feeLabel,
+      fee_deducted: fee.amount,
+      net_amount: netTotal,
+      entered_savings: savingsAmount,
+      entered_investment: investmentAmount,
+      entered_target_saving: targetSavingAmount
+    };
+
+    if (existing) {
       const prevMeta = (existing.metadata && typeof existing.metadata === 'object') ? existing.metadata : {};
       if (!receiptUrl && !prevMeta.receipt_url) {
         return res.status(400).json({ success: false, message: 'Please attach a payment receipt.' });
       }
 
       await existing.update({
-        savings: savingsAmount,
-        investment: investmentAmount,
-        target_saving: targetSavingAmount,
-        total_amount: totalAmount,
+        savings: scaled.savings,
+        investment: scaled.investment,
+        target_saving: scaled.targetSaving,
+        total_amount: netTotal,
         payment_method: paymentMethod,
         notes: notes ?? existing.notes,
         status: 'pending',
         contribution_date: new Date(),
         metadata: {
           ...prevMeta,
+          ...feeMeta,
           submission_type: 'member_self_upload',
           receipt_url: receiptUrl || prevMeta.receipt_url,
           receipt_name: receiptName || prevMeta.receipt_name,
@@ -2068,8 +2112,10 @@ const memberUploadContribution = async (req, res) => {
       return res.json({
         success: true,
         updated: true,
-        message: `Updated pending contribution for ${monthInt}/${yearInt}`,
-        data: { contribution: existing }
+        message: fee.amount > 0
+          ? `Updated contribution for ${monthInt}/${yearInt}. ${feeLabel} (${curSymbol}${fee.amount.toLocaleString()}) deducted; Net credited: ${curSymbol}${netTotal.toLocaleString()}.`
+          : `Updated pending contribution for ${monthInt}/${yearInt}`,
+        data: { contribution: existing, fee: feeMeta }
       });
     }
 
@@ -2080,12 +2126,12 @@ const memberUploadContribution = async (req, res) => {
     const created = await Contribution.create({
       tenant_id: tenantId,
       user_id: userId,
-      savings: savingsAmount,
-      investment: investmentAmount,
-      target_saving: targetSavingAmount,
+      savings: scaled.savings,
+      investment: scaled.investment,
+      target_saving: scaled.targetSaving,
       fixed_deposit: 0,
       share_capital: 0,
-      total_amount: totalAmount,
+      total_amount: netTotal,
       payment_method: paymentMethod,
       month: monthInt,
       year: yearInt,
@@ -2093,6 +2139,7 @@ const memberUploadContribution = async (req, res) => {
       notes,
       contribution_date: new Date(),
       metadata: {
+        ...feeMeta,
         submission_type: 'member_self_upload',
         receipt_url: receiptUrl,
         receipt_name: receiptName,
@@ -2106,8 +2153,8 @@ const memberUploadContribution = async (req, res) => {
         'member_contribution_uploaded',
         'contribution',
         created.id,
-        `Uploaded contribution for ${monthInt}/${yearInt}: ₦${totalAmount.toLocaleString()}`,
-        { month: monthInt, year: yearInt, totalAmount },
+        `Uploaded contribution for ${monthInt}/${yearInt}: Gross ${curSymbol}${grossAmount.toLocaleString()}, Fee ${curSymbol}${fee.amount.toLocaleString()}, Net ${curSymbol}${netTotal.toLocaleString()}`,
+        { month: monthInt, year: yearInt, ...feeMeta },
         req
       );
     } catch {}
@@ -2115,8 +2162,10 @@ const memberUploadContribution = async (req, res) => {
     return res.status(201).json({
       success: true,
       updated: false,
-      message: `Contribution for ${monthInt}/${yearInt} uploaded and pending verification.`,
-      data: { contribution: created }
+      message: fee.amount > 0
+        ? `Contribution for ${monthInt}/${yearInt} uploaded! ${feeLabel} (${curSymbol}${fee.amount.toLocaleString()}) deducted; Net credited: ${curSymbol}${netTotal.toLocaleString()}.`
+        : `Contribution for ${monthInt}/${yearInt} uploaded and pending verification.`,
+      data: { contribution: created, fee: feeMeta }
     });
   } catch (error) {
     console.error('memberUploadContribution error:', error);

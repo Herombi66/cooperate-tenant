@@ -295,10 +295,10 @@ const createMemberAccount = async (applicationId, password = null, sendEmail = t
     return { user: existingMember, generatedPassword: null };
   }
 
-  // Generate 4-digit default password if not provided
+  // Generate 6-digit default password if not provided (fits 6-16 character policy)
   let passwordToHash = password;
   if (!passwordToHash) {
-    passwordToHash = Math.floor(1000 + Math.random() * 9000).toString();
+    passwordToHash = crypto.randomInt(100000, 1000000).toString();
   }
 
   // Hash the password

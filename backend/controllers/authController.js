@@ -529,12 +529,12 @@ const changePassword = async (req, res) => {
       });
     }
 
-    // Password strength validation
-    if (new_password.length < 8) {
-      console.log('❌ Password too short');
+    // Password length validation (6 to 16 characters)
+    if (new_password.length < 6 || new_password.length > 16) {
+      console.log('❌ Invalid password length:', new_password.length);
       return res.status(400).json({
         success: false,
-        message: 'Password must be at least 8 characters long'
+        message: 'Password must be between 6 and 16 characters long'
       });
     }
 

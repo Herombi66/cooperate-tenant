@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import { NairaSign } from '../components/Common/NairaSign';
 import { useAuth } from '../contexts/AuthContext';
+import { useTenant } from '../contexts/TenantContext';
 import { DashboardService } from '../services/dashboardService';
 import { settingsService, BylawInfo } from '../services/settingsService';
 import toast from 'react-hot-toast';
@@ -19,10 +20,14 @@ const safeMap = <T, R>(value: T[] | null | undefined, mapper: (item: T, index: n
   return value.map(mapper);
 };
 
-const toCurrency = (value: number | string | null | undefined): string => {
+const toCurrency = (value: number | string | null | undefined, currencyCode: string = 'NGN'): string => {
   const n = typeof value === 'string' ? Number(value) : value;
   const amount = Number.isFinite(n as number) ? (n as number) : 0;
-  return new Intl.NumberFormat('en-NG', { style: 'currency', currency: 'NGN' }).format(amount);
+  try {
+    return new Intl.NumberFormat('en-NG', { style: 'currency', currency: currencyCode || 'NGN' }).format(amount);
+  } catch {
+    return `₦${amount.toLocaleString()}`;
+  }
 };
 
 interface Contribution {
@@ -30,13 +35,16 @@ interface Contribution {
   type: string;
   amount: number;
   date: string;
+  period?: string;
   status: string;
 }
 
 interface ProfitShare {
+  id?: number;
   period: string;
   amount: number;
   status: string;
+  date?: string;
 }
 
 interface LoanRepayment {
@@ -53,6 +61,7 @@ interface LoanRepayment {
 interface ActiveLoan {
   id: string;
   amount: number;
+  paid: number;
   balance: number;
   monthlyPayment: number;
   nextPayment: string;
@@ -66,6 +75,7 @@ interface ActiveLoan {
 interface MemberDashboardData {
   totalSavings: number;
   totalInvestment: number;
+  totalTargetSaving: number;
   targetSavings: number;
   currentLoans: number;
   loanBalance: number;
@@ -82,6 +92,7 @@ interface MemberDashboardData {
   activeLoan: ActiveLoan | null;
   loanRepayments: LoanRepayment[];
   profitShares: ProfitShare[];
+  settings: Record<string, any>;
 }
 
 // Animation variants
@@ -111,11 +122,12 @@ const cardVariants = {
 
 export const MemberDashboard: React.FC = () => {
   const { user } = useAuth();
+  const { tenant } = useTenant();
   const { isFmck, formatLoanType } = useTenantTerminology();
   const navigate = useNavigate();
   const [showLoanRepayments, setShowLoanRepayments] = useState(false);
   const [showPolicy, setShowPolicy] = useState(false);
-  const [memberData, setMemberData] = useState<any>(null);
+  const [memberData, setMemberData] = useState<MemberDashboardData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [whatsAppHealth, setWhatsAppHealth] = useState<{ ok: boolean; checked_at: string } | null>(null);
@@ -255,51 +267,58 @@ export const MemberDashboard: React.FC = () => {
       const endTime = performance.now();
       console.log(`Unified Member Dashboard Load Time: ${(endTime - startTime).toFixed(2)}ms`);
 
-      if (data.role === 'member' && data.member) {
-        // ... (rest of logic)
-        const memberStats = data.member.stats;
+      if (data.member) {
+        const memberStats = data.member.stats || {};
         const contributions = data.member.recentContributions || [];
         const activeLoan = data.member.activeLoan;
         const loans = data.member.loans || [];
+        const realProfitShares = Array.isArray(data.member.profitShares) ? data.member.profitShares : [];
 
         setMemberData({
-          totalSavings: memberStats.totalSavings || 0,
-          totalInvestment: memberStats.totalInvestment || 0,
-          targetSavings: memberStats.targetSavings || 200000,
+          totalSavings: Number(memberStats.totalSavings) || 0,
+          totalInvestment: Number(memberStats.totalInvestment) || 0,
+          totalTargetSaving: Number(memberStats.totalTargetSaving) || 0,
+          targetSavings: Number(memberStats.targetSavings) || 0,
           currentLoans: loans.length,
-          loanBalance: memberStats.loanBalance || 0,
-          totalInvestmentLoans: memberStats.totalInvestmentLoans || 0,
-          totalCashLoans: memberStats.totalCashLoans || 0,
-          totalPaidLoans: memberStats.totalPaidLoans || 0,
-          profitEarned: memberStats.profitEarned || 0,
-          nextContributionDue: '2025-02-01', // This could come from backend
-          memberSince: '2023-06-15', // This could come from user profile
-          layyahApplications: memberStats.totalLayyahApplications || 0,
-          activeLayyahGroups: memberStats.activeLayyahGroups || 0,
-          pendingInvitations: memberStats.pendingInvitations || 0,
+          loanBalance: Number(memberStats.loanBalance) || 0,
+          totalInvestmentLoans: Number(memberStats.totalInvestmentLoans) || 0,
+          totalCashLoans: Number(memberStats.totalCashLoans) || 0,
+          totalPaidLoans: Number(memberStats.totalPaidLoans) || 0,
+          profitEarned: Number(memberStats.profitEarned) || 0,
+          nextContributionDue: memberStats.nextContributionDue || '',
+          memberSince: memberStats.memberSince || '',
+          layyahApplications: Number(memberStats.totalLayyahApplications) || 0,
+          activeLayyahGroups: Number(memberStats.activeLayyahGroups) || 0,
+          pendingInvitations: Number(memberStats.pendingInvitations) || 0,
           recentContributions: contributions.slice(0, 5).map((contrib: any) => ({
             id: contrib.id,
-            type: contrib.contribution_type || 'Savings',
-            amount: parseFloat(contrib.total_amount),
-            date: new Date(contrib.contribution_date).toLocaleDateString(),
-            status: contrib.status === 'approved' ? 'confirmed' : 'pending'
+            type: contrib.contribution_type || (Number(contrib.investment) > 0 && Number(contrib.savings) <= 0 ? 'investment' : 'savings'),
+            amount: parseFloat(contrib.total_amount) || 0,
+            period: contrib.month && contrib.year ? `${contrib.month}/${contrib.year}` : undefined,
+            date: new Date(contrib.contribution_date || contrib.created_at).toLocaleDateString(),
+            status: contrib.status === 'approved' ? 'confirmed' : (contrib.status || 'pending')
           })),
           activeLoan: activeLoan ? {
-            id: activeLoan.id,
-            amount: activeLoan.amount_approved,
-            balance: activeLoan.amount_approved - (activeLoan.amount_paid || 0),
-            monthlyPayment: activeLoan.monthly_repayment || 0,
-            nextPayment: '2025-02-01', // This could be calculated
-            paymentsLeft: Math.ceil((activeLoan.amount_approved - (activeLoan.amount_paid || 0)) / (activeLoan.monthly_repayment || 1)),
-            startDate: activeLoan.created_at,
-            endDate: '2025-08-01', // This could be calculated
-            interestRate: 0,
+            id: String(activeLoan.id),
+            amount: Number(activeLoan.total_repayment || activeLoan.amount_approved) || 0,
+            paid: Number(activeLoan.amount_paid) || 0,
+            balance: Number(activeLoan.outstanding_balance ?? Math.max(0, (Number(activeLoan.total_repayment || activeLoan.amount_approved) || 0) - (Number(activeLoan.amount_paid) || 0))),
+            monthlyPayment: Number(activeLoan.monthly_repayment) || 0,
+            nextPayment: activeLoan.next_payment_date || '',
+            paymentsLeft: Number(activeLoan.payments_left) || 0,
+            startDate: activeLoan.disbursement_date || activeLoan.created_at,
+            endDate: activeLoan.end_date || '',
+            interestRate: Number(activeLoan.interest_rate) || 0,
             loanType: activeLoan.loan_type
           } : null,
-          loanRepayments: [], // This would need a separate API call for repayment schedule
-          profitShares: [
-            { period: '2024-Q4', amount: memberStats.totalProfitShared || 0, status: 'paid' }
-          ],
+          loanRepayments: [],
+          profitShares: realProfitShares.map((ps: any) => ({
+            id: ps.id,
+            period: ps.period,
+            amount: Number(ps.amount) || 0,
+            status: ps.status || 'calculated',
+            date: ps.date
+          })),
           settings: data.member.settings || {}
         });
       } else {
@@ -338,9 +357,34 @@ export const MemberDashboard: React.FC = () => {
     );
   }
 
-  const savingsProgress = (memberData.totalSavings / memberData.targetSavings) * 100;
-  const loanProgress = memberData.activeLoan ?
-    ((memberData.activeLoan.amount - memberData.activeLoan.balance) / memberData.activeLoan.amount) * 100 : 0;
+  // Merge Admin Settings from backend unified payload + TenantContext
+  const activeSettings: Record<string, any> = {
+    ...(tenant?.settings || {}),
+    ...(memberData.settings || {})
+  };
+  const currencyCode = activeSettings.currency_code || 'NGN';
+  const formatMoney = (val: number | string | null | undefined) => toCurrency(val, currencyCode);
+
+  const autoDeductRegFee = activeSettings.auto_deduct_registration_fee !== false;
+  const registrationFeeAmount = Number(activeSettings.registration_fee ?? 0);
+  const autoDeductMonthlyFee = activeSettings.auto_deduct_monthly_admin_fee !== false;
+  const monthlyAdminFeeAmount = Number(activeSettings.monthly_admin_fee ?? 0);
+  const showLayyahModule = !isFmck && activeSettings.enabled_modules?.layyah !== false;
+
+  const profitFreqLabel = (() => {
+    const freq = String(activeSettings.profit_sharing_frequency || 'quarterly').toLowerCase();
+    if (freq === 'annual' || freq === 'annually' || freq === 'yearly') return 'Annual Distribution';
+    if (freq === 'monthly') return 'Monthly Distribution';
+    if (freq === 'semi-annual' || freq === 'biannual') return 'Semi-Annual Distribution';
+    return 'Quarterly Distribution';
+  })();
+
+  const savingsProgress = memberData.targetSavings > 0
+    ? (memberData.totalSavings / memberData.targetSavings) * 100
+    : 0;
+  const loanProgress = memberData.activeLoan && memberData.activeLoan.amount > 0
+    ? ((memberData.activeLoan.amount - memberData.activeLoan.balance) / memberData.activeLoan.amount) * 100
+    : 0;
 
   return (
     <motion.div
@@ -357,37 +401,63 @@ export const MemberDashboard: React.FC = () => {
         <p className="text-gray-600">Here's your cooperative account overview</p>
       </motion.div>
 
-      {/* Deduction Policy Notice */}
+      {/* Deduction Policy Notice (Driven by Admin Settings) */}
       <motion.div 
         className="bg-primary-50 border-l-4 border-primary-400 mb-6 rounded-r-lg shadow-sm overflow-hidden"
         variants={cardVariants}
       >
         <div 
-          className="p-4 flex items-center justify-between cursor-pointer hover:bg-primary-100 transition-colors"
+          className="p-4 flex flex-wrap items-center justify-between gap-2 cursor-pointer hover:bg-primary-100 transition-colors"
           onClick={() => setShowPolicy(!showPolicy)}
         >
-          <div className="flex items-center">
-            <Info className="h-5 w-5 text-primary-400 mr-3" />
-            <h3 className="text-sm font-medium text-primary-800">Membership Fee Policy</h3>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <div className="flex items-center">
+              <Info className="h-5 w-5 text-primary-500 mr-2.5" />
+              <h3 className="text-sm font-semibold text-primary-900">Membership Fee Policy</h3>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <span className="px-2 py-0.5 rounded-full bg-white/90 border border-primary-200 text-primary-900 font-medium">
+                Registration Fee:{' '}
+                <strong>{autoDeductRegFee && registrationFeeAmount > 0 ? formatMoney(registrationFeeAmount) : 'None'}</strong>
+              </span>
+              <span className="px-2 py-0.5 rounded-full bg-white/90 border border-primary-200 text-primary-900 font-medium">
+                Monthly Admin Fee:{' '}
+                <strong>{autoDeductMonthlyFee && monthlyAdminFeeAmount > 0 ? formatMoney(monthlyAdminFeeAmount) : 'None'}</strong>
+              </span>
+            </div>
           </div>
           {showPolicy ? (
-            <ChevronDown className="h-5 w-5 text-primary-500" />
+            <ChevronDown className="h-5 w-5 text-primary-500 shrink-0" />
           ) : (
-            <ChevronRight className="h-5 w-5 text-primary-500" />
+            <ChevronRight className="h-5 w-5 text-primary-500 shrink-0" />
           )}
         </div>
         
         {showPolicy && (
           <div className="px-4 pb-4 pl-12">
-            <div className="text-sm text-primary-700">
-              <p className="mb-1">Please note the following automatic deductions as per the membership agreement:</p>
-              <ul className="list-disc pl-5 space-y-1">
-                <li><strong>Registration Fee:</strong> ₦{isFmck ? '2,000' : '1,500'} (One-time deduction from first contribution)</li>
-                <li><strong>Monthly Admin Fee:</strong> ₦1,000 (Deducted once per month from the first contribution in that month)</li>
-              </ul>
-              <p className="mt-2 text-xs text-primary-600">
-                These fees support the operational costs of the cooperative. You can view all deductions in your transaction history.
-              </p>
+            <div className="text-sm text-primary-800">
+              {(!autoDeductRegFee || registrationFeeAmount <= 0) && (!autoDeductMonthlyFee || monthlyAdminFeeAmount <= 0) ? (
+                <p>No automatic registration or monthly administrative fee deductions are currently configured by the cooperative.</p>
+              ) : (
+                <>
+                  <p className="mb-1">Current cooperative fee settings configured by the administrator:</p>
+                  <ul className="list-disc pl-5 space-y-1">
+                    {autoDeductRegFee && registrationFeeAmount > 0 && (
+                      <li>
+                        <strong>Registration Fee:</strong> {formatMoney(registrationFeeAmount)} (One-time deduction from your first contribution)
+                      </li>
+                    )}
+                    {autoDeductMonthlyFee && monthlyAdminFeeAmount > 0 && (
+                      <li>
+                        <strong>Monthly Admin Fee:</strong> {formatMoney(monthlyAdminFeeAmount)} (Deducted once per month from your contribution in that month)
+                      </li>
+                    )}
+                  </ul>
+                  <p className="mt-2 text-xs text-primary-700">
+                    These fees support the operational costs of {activeSettings.cooperative_name || tenant?.name || 'the cooperative'}. You can view all deductions in your contribution receipts and history.
+                  </p>
+                </>
+              )}
             </div>
           </div>
         )}
@@ -426,7 +496,7 @@ export const MemberDashboard: React.FC = () => {
             </div>
             <div className="ml-4">
               <p className="text-sm font-medium text-muted-foreground">Total Savings</p>
-              <p className="text-2xl font-bold text-foreground">{toCurrency(memberData.totalSavings)}</p>
+              <p className="text-2xl font-bold text-foreground">{formatMoney(memberData.totalSavings)}</p>
             </div>
           </div>
         </div>
@@ -438,7 +508,7 @@ export const MemberDashboard: React.FC = () => {
             </div>
             <div className="ml-4">
               <p className="text-sm font-medium text-muted-foreground">Investment Base</p>
-              <p className="text-2xl font-bold text-foreground">{toCurrency(memberData.totalInvestment)}</p>
+              <p className="text-2xl font-bold text-foreground">{formatMoney(memberData.totalInvestment)}</p>
             </div>
           </div>
         </div>
@@ -450,7 +520,7 @@ export const MemberDashboard: React.FC = () => {
             </div>
             <div className="ml-4">
               <p className="text-sm font-medium text-muted-foreground">Loan Balance</p>
-              <p className="text-2xl font-bold text-foreground">{toCurrency(memberData.loanBalance)}</p>
+              <p className="text-2xl font-bold text-foreground">{formatMoney(memberData.loanBalance)}</p>
             </div>
           </div>
         </div>
@@ -462,53 +532,73 @@ export const MemberDashboard: React.FC = () => {
             </div>
             <div className="ml-4">
               <p className="text-sm font-medium text-muted-foreground">Profit Earned</p>
-              <p className="text-2xl font-bold text-foreground">{toCurrency(memberData.profitEarned)}</p>
+              <p className="text-2xl font-bold text-foreground">{formatMoney(memberData.profitEarned)}</p>
             </div>
           </div>
         </div>
       </motion.div>
 
-
-
+      {/* Cooperative Rules & Eligibility (Live from Admin Settings) */}
       {!isFmck && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-6">
-          {/* Share Eligibility */}
+          {/* Contribution & Savings Rules */}
           <div className="bg-card text-card-foreground border border-border p-6 rounded-xl shadow-sm">
             <h3 className="text-lg font-semibold text-foreground mb-4 flex items-center">
               <Target className="w-5 h-5 mr-2 text-primary-600 dark:text-primary-400" />
-              Share Eligibility
+              Savings &amp; Share Rules
             </h3>
-            <div className="space-y-4">
+            <div className="space-y-3">
               <div className="flex justify-between items-center p-3 bg-primary-50/50 dark:bg-primary-950/30 border border-primary-100 dark:border-primary-900/40 rounded-lg">
-                <span className="text-sm font-medium text-primary-900 dark:text-primary-200">Minimum Shares Required</span>
-                <span className="font-bold text-primary-900 dark:text-primary-200">{toCurrency(memberData.settings.minimum_shares || 20000)}</span>
+                <span className="text-sm font-medium text-primary-900 dark:text-primary-200">Minimum Monthly Savings</span>
+                <span className="font-bold text-primary-900 dark:text-primary-200">
+                  {formatMoney(activeSettings.minimum_savings ?? 0)}
+                </span>
               </div>
               <div className="flex justify-between items-center p-3 bg-primary-50 dark:bg-primary-950/40 border border-primary-100 dark:border-primary-900/40 rounded-lg">
-                <span className="text-sm font-medium text-primary-900 dark:text-primary-200">Maximum Shares Eligibility</span>
-                <span className="font-bold text-primary-900 dark:text-primary-200">{memberData.settings.maximum_shares_percent || 20}% of total</span>
+                <span className="text-sm font-medium text-primary-900 dark:text-primary-200">Minimum Investment / Shares</span>
+                <span className="font-bold text-primary-900 dark:text-primary-200">
+                  {formatMoney(activeSettings.minimum_investment ?? activeSettings.minimum_shares ?? 0)}
+                </span>
+              </div>
+              <div className="flex justify-between items-center p-3 bg-muted/40 dark:bg-muted/20 border border-border rounded-lg text-sm">
+                <span className="text-muted-foreground">Max Savings Withdrawal</span>
+                <span className="font-semibold text-foreground">
+                  {Number(activeSettings.max_savings_withdrawal_percent ?? 0)}% (after {Number(activeSettings.savings_withdrawal_lock_months ?? 0)} mos)
+                </span>
               </div>
             </div>
           </div>
 
-          {/* Loan Eligibility */}
+          {/* Loan Eligibility (Live from Admin Settings) */}
           <div className="bg-card text-card-foreground border border-border p-6 rounded-xl shadow-sm">
             <h3 className="text-lg font-semibold text-foreground mb-4 flex items-center">
               <CreditCard className="w-5 h-5 mr-2 text-primary-600 dark:text-primary-400" />
               Loan Eligibility
             </h3>
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
               <div className="p-3 bg-primary-50/40 dark:bg-primary-950/30 rounded-lg border border-primary-100 dark:border-primary-900/40">
-                <div className="text-xs text-primary-700 dark:text-primary-300 font-semibold mb-1">Emergency Loan</div>
-                <div className="text-lg font-bold text-primary-900 dark:text-primary-100">{toCurrency(memberData.settings.emergency_loan_limit || 20000)}</div>
+                <div className="text-xs text-primary-700 dark:text-primary-300 font-semibold mb-1">Max Cash Loan</div>
+                <div className="text-base font-bold text-primary-900 dark:text-primary-100">
+                  {formatMoney(activeSettings.max_cash_loan ?? activeSettings.cash_loan_limit ?? 0)}
+                </div>
               </div>
               <div className="p-3 bg-primary-50/60 dark:bg-primary-950/40 rounded-lg border border-primary-100 dark:border-primary-900/40">
-                <div className="text-xs text-primary-700 dark:text-primary-300 font-semibold mb-1">Cash Loan</div>
-                <div className="text-lg font-bold text-primary-900 dark:text-primary-100">{toCurrency(memberData.settings.cash_loan_limit || 500000)}</div>
+                <div className="text-xs text-primary-700 dark:text-primary-300 font-semibold mb-1">Max Loan Amount</div>
+                <div className="text-base font-bold text-primary-900 dark:text-primary-100">
+                  {formatMoney(activeSettings.max_loan_amount ?? activeSettings.venture_loan_limit ?? 0)}
+                </div>
               </div>
               <div className="p-3 bg-primary-50/80 dark:bg-primary-950/50 rounded-lg border border-primary-100 dark:border-primary-900/40">
-                <div className="text-xs text-primary-700 dark:text-primary-300 font-semibold mb-1">{formatLoanType('venture')}</div>
-                <div className="text-lg font-bold text-primary-900 dark:text-primary-100">{toCurrency(memberData.settings.venture_loan_limit || memberData.settings.investment_loan_limit || 1000000)}</div>
+                <div className="text-xs text-primary-700 dark:text-primary-300 font-semibold mb-1">Savings Multiplier</div>
+                <div className="text-base font-bold text-primary-900 dark:text-primary-100">
+                  {Number(activeSettings.investment_loan_multiplier ?? 0)}×
+                </div>
               </div>
+            </div>
+            <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
+              <span>Min. Membership: <strong className="text-foreground">{Number(activeSettings.min_membership_months_for_loan ?? 0)} months</strong></span>
+              <span>Guarantors Required: <strong className="text-foreground">{activeSettings.require_guarantors === false ? 'None' : Number(activeSettings.min_guarantors_count ?? 2)}</strong></span>
+              <span>Max Active Loans: <strong className="text-foreground">{Number(activeSettings.max_active_loans_per_member ?? 1)}</strong></span>
             </div>
           </div>
         </div>
@@ -521,23 +611,41 @@ export const MemberDashboard: React.FC = () => {
             <Target className="w-5 h-5 mr-2 text-primary-600 dark:text-primary-400" />
             Savings Target Progress
           </h3>
-          <div className="space-y-4">
-            <div className="flex justify-between text-sm">
-              <span className="text-muted-foreground">Current: {toCurrency(memberData.totalSavings)}</span>
-              <span className="text-muted-foreground">Target: {toCurrency(memberData.targetSavings)}</span>
-            </div>
-            <div className="w-full bg-muted rounded-full h-4">
-              <div 
-                className="bg-primary-600 dark:bg-primary-500 h-4 rounded-full flex items-center justify-center text-white text-xs font-medium"
-                style={{ width: `${Math.min(savingsProgress, 100)}%` }}
-              >
-                {savingsProgress.toFixed(1)}%
+          {memberData.targetSavings > 0 ? (
+            <div className="space-y-4">
+              <div className="flex justify-between text-sm">
+                <span className="text-muted-foreground">Current: {formatMoney(memberData.totalSavings)}</span>
+                <span className="text-muted-foreground">Target: {formatMoney(memberData.targetSavings)}</span>
               </div>
+              <div className="w-full bg-muted rounded-full h-4">
+                <div 
+                  className="bg-primary-600 dark:bg-primary-500 h-4 rounded-full flex items-center justify-center text-white text-xs font-medium"
+                  style={{ width: `${Math.min(savingsProgress, 100)}%` }}
+                >
+                  {savingsProgress.toFixed(1)}%
+                </div>
+              </div>
+              <p className="text-sm text-muted-foreground">
+                {memberData.totalSavings >= memberData.targetSavings
+                  ? 'Congratulations! You have reached your savings target.'
+                  : `${formatMoney(memberData.targetSavings - memberData.totalSavings)} remaining to reach your target`}
+              </p>
             </div>
-            <p className="text-sm text-muted-foreground">
-              {toCurrency((memberData.targetSavings || 0) - (memberData.totalSavings || 0))} remaining to reach your target
-            </p>
-          </div>
+          ) : (
+            <div className="space-y-3 text-sm">
+              <div className="flex justify-between items-center p-3 bg-muted/40 rounded-lg border border-border">
+                <span className="text-muted-foreground">Approved Regular Savings</span>
+                <span className="font-semibold text-foreground">{formatMoney(memberData.totalSavings)}</span>
+              </div>
+              <div className="flex justify-between items-center p-3 bg-muted/40 rounded-lg border border-border">
+                <span className="text-muted-foreground">Target Savings Contributed</span>
+                <span className="font-semibold text-foreground">{formatMoney(memberData.totalTargetSaving)}</span>
+              </div>
+              <p className="text-xs text-muted-foreground">
+                No target savings goal is configured on your profile yet.
+              </p>
+            </div>
+          )}
         </div>
 
         {/* Loan Repayment Progress */}
@@ -549,25 +657,25 @@ export const MemberDashboard: React.FC = () => {
             </h3>
             <div className="space-y-4">
               <div className="flex justify-between text-sm">
-                <span className="text-muted-foreground">Paid: {toCurrency((memberData.activeLoan.amount || 0) - (memberData.activeLoan.balance || 0))}</span>
-                <span className="text-muted-foreground">Total: {toCurrency(memberData.activeLoan.amount)}</span>
+                <span className="text-muted-foreground">Paid: {formatMoney(memberData.activeLoan.paid)}</span>
+                <span className="text-muted-foreground">Total: {formatMoney(memberData.activeLoan.amount)}</span>
               </div>
               <div className="w-full bg-muted rounded-full h-4">
                 <div 
                   className="bg-primary-600 dark:bg-primary-500 h-4 rounded-full flex items-center justify-center text-white text-xs font-medium"
-                  style={{ width: `${loanProgress}%` }}
+                  style={{ width: `${Math.min(loanProgress, 100)}%` }}
                 >
                   {loanProgress.toFixed(1)}%
                 </div>
               </div>
               <div className="grid grid-cols-2 gap-4 text-sm">
                 <div>
-                  <span className="text-muted-foreground">Next Payment:</span>
-                  <p className="font-medium text-foreground">{toCurrency(memberData.activeLoan.monthlyPayment)}</p>
+                  <span className="text-muted-foreground">Monthly Payment:</span>
+                  <p className="font-medium text-foreground">{formatMoney(memberData.activeLoan.monthlyPayment)}</p>
                 </div>
                 <div>
-                  <span className="text-muted-foreground">Due Date:</span>
-                  <p className="font-medium text-foreground">{memberData.activeLoan.nextPayment}</p>
+                  <span className="text-muted-foreground">Next Due Date:</span>
+                  <p className="font-medium text-foreground">{memberData.activeLoan.nextPayment || '—'}</p>
                 </div>
               </div>
             </div>
@@ -578,62 +686,97 @@ export const MemberDashboard: React.FC = () => {
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* Recent Contributions Activity */}
         <div className="bg-card text-card-foreground border border-border p-6 rounded-xl shadow-sm">
-          <h3 className="text-lg font-semibold text-foreground mb-4 flex items-center">
-            <NairaSign className="w-5 h-5 mr-2 text-primary-600 dark:text-primary-400" />
-            CONTRIBUTIONS
-          </h3>
+          <div className="flex items-center justify-between mb-4">
+            <h3 className="text-lg font-semibold text-foreground flex items-center">
+              <NairaSign className="w-5 h-5 mr-2 text-primary-600 dark:text-primary-400" />
+              CONTRIBUTIONS
+            </h3>
+            <button
+              type="button"
+              onClick={() => navigate('/my-contributions')}
+              className="text-sm text-primary-600 hover:text-primary-700 dark:text-primary-400 font-medium"
+            >
+              View All
+            </button>
+          </div>
           <div className="space-y-3">
-            {safeMap(memberData.recentContributions, (contribution: Contribution) => (
-              <div key={contribution.id} className="flex items-center justify-between p-3 bg-muted/40 dark:bg-muted/20 rounded-lg border border-border">
-                <div className="flex items-center">
-                  <div className="w-8 h-8 rounded-full bg-primary-100 dark:bg-primary-950/60 flex items-center justify-center mr-3">
-                    <NairaSign className="w-4 h-4 text-primary-700 dark:text-primary-300" />
-                  </div>
-                  <div>
-                    <p className="text-sm font-medium text-foreground capitalize">
-                      {contribution.type === 'fixed_deposit' ? 'Fixed Deposit' : 
-                       contribution.type === 'investment' ? 'Investment Fund' : 
-                       contribution.type === 'savings' ? 'Monthly Savings' : contribution.type}
-                    </p>
-                    <p className="text-xs text-muted-foreground">{contribution.date}</p>
-                  </div>
-                </div>
-                <div className="text-right">
-                  <p className="text-sm font-medium text-foreground">{toCurrency(contribution.amount)}</p>
-                  <span className={`text-xs px-2 py-1 rounded-full ${
-                    contribution.status === 'confirmed' ? 'bg-primary-100 text-primary-800 dark:bg-primary-950/60 dark:text-primary-300' : 'bg-yellow-100 text-yellow-800 dark:bg-yellow-950/40 dark:text-yellow-400'
-                  }`}>
-                    {contribution.status === 'confirmed' ? <CheckCircle className="w-3 h-3 inline mr-1" /> : <Clock className="w-3 h-3 inline mr-1" />}
-                    {contribution.status}
-                  </span>
-                </div>
+            {memberData.recentContributions.length === 0 ? (
+              <div className="text-center p-6 bg-muted/20 rounded-lg border border-border">
+                <p className="text-sm text-muted-foreground">No contributions recorded yet.</p>
               </div>
-            ))}
+            ) : (
+              safeMap(memberData.recentContributions, (contribution: Contribution) => (
+                <div key={contribution.id} className="flex items-center justify-between p-3 bg-muted/40 dark:bg-muted/20 rounded-lg border border-border">
+                  <div className="flex items-center">
+                    <div className="w-8 h-8 rounded-full bg-primary-100 dark:bg-primary-950/60 flex items-center justify-center mr-3">
+                      <NairaSign className="w-4 h-4 text-primary-700 dark:text-primary-300" />
+                    </div>
+                    <div>
+                      <p className="text-sm font-medium text-foreground capitalize">
+                        {contribution.type === 'fixed_deposit' ? 'Fixed Deposit' : 
+                         contribution.type === 'investment' ? 'Investment Fund' : 
+                         contribution.type === 'savings' ? 'Monthly Savings' : contribution.type}
+                        {contribution.period ? ` (${contribution.period})` : ''}
+                      </p>
+                      <p className="text-xs text-muted-foreground">{contribution.date}</p>
+                    </div>
+                  </div>
+                  <div className="text-right">
+                    <p className="text-sm font-medium text-foreground">{formatMoney(contribution.amount)}</p>
+                    <span className={`text-xs px-2 py-1 rounded-full ${
+                      contribution.status === 'confirmed'
+                        ? 'bg-primary-100 text-primary-800 dark:bg-primary-950/60 dark:text-primary-300'
+                        : contribution.status === 'rejected'
+                          ? 'bg-red-100 text-red-800 dark:bg-red-950/40 dark:text-red-400'
+                          : 'bg-yellow-100 text-yellow-800 dark:bg-yellow-950/40 dark:text-yellow-400'
+                    }`}>
+                      {contribution.status === 'confirmed' ? <CheckCircle className="w-3 h-3 inline mr-1" /> : <Clock className="w-3 h-3 inline mr-1" />}
+                      {contribution.status}
+                    </span>
+                  </div>
+                </div>
+              ))
+            )}
           </div>
         </div>
 
         {/* Profit Shares */}
         <div className="bg-card text-card-foreground border border-border p-6 rounded-xl shadow-sm">
-          <h3 className="text-lg font-semibold text-foreground mb-4">Recent Profit Shares</h3>
+          <div className="flex items-center justify-between mb-4">
+            <h3 className="text-lg font-semibold text-foreground">Recent Profit Shares</h3>
+            <button
+              type="button"
+              onClick={() => navigate('/my-profit-share')}
+              className="text-sm text-primary-600 hover:text-primary-700 dark:text-primary-400 font-medium"
+            >
+              View All
+            </button>
+          </div>
           <div className="space-y-3">
-            {safeMap(memberData.profitShares, (share: ProfitShare, index: number) => (
-              <div key={index} className="flex items-center justify-between p-3 bg-muted/40 dark:bg-muted/20 rounded-lg border border-border">
-                <div className="flex items-center">
-                  <Trophy className="w-4 h-4 text-primary-600 dark:text-primary-400 mr-2" />
-                  <div>
-                    <p className="text-sm font-medium text-foreground">{share.period}</p>
-                    <p className="text-xs text-muted-foreground">Quarterly Distribution</p>
+            {memberData.profitShares.length === 0 ? (
+              <div className="text-center p-6 bg-muted/20 rounded-lg border border-border">
+                <p className="text-sm text-muted-foreground">No profit share distributions recorded yet.</p>
+              </div>
+            ) : (
+              safeMap(memberData.profitShares, (share: ProfitShare, index: number) => (
+                <div key={share.id || index} className="flex items-center justify-between p-3 bg-muted/40 dark:bg-muted/20 rounded-lg border border-border">
+                  <div className="flex items-center">
+                    <Trophy className="w-4 h-4 text-primary-600 dark:text-primary-400 mr-2" />
+                    <div>
+                      <p className="text-sm font-medium text-foreground">{share.period}</p>
+                      <p className="text-xs text-muted-foreground">{profitFreqLabel}</p>
+                    </div>
+                  </div>
+                  <div className="text-right">
+                    <p className="text-sm font-medium text-foreground">{formatMoney(share.amount)}</p>
+                    <span className="text-xs px-2 py-1 rounded-full bg-primary-100 text-primary-800 dark:bg-primary-950/60 dark:text-primary-300 capitalize">
+                      <CheckCircle className="w-3 h-3 inline mr-1" />
+                      {share.status}
+                    </span>
                   </div>
                 </div>
-                <div className="text-right">
-                  <p className="text-sm font-medium text-foreground">{toCurrency(share.amount)}</p>
-                  <span className="text-xs px-2 py-1 rounded-full bg-primary-100 text-primary-800 dark:bg-primary-950/60 dark:text-primary-300">
-                    <CheckCircle className="w-3 h-3 inline mr-1" />
-                    {share.status}
-                  </span>
-                </div>
-              </div>
-            ))}
+              ))
+            )}
           </div>
         </div>
 
@@ -644,7 +787,11 @@ export const MemberDashboard: React.FC = () => {
               <CreditCard className="w-5 h-5 mr-2 text-primary-600 dark:text-primary-400" />
               LOANS
             </h3>
-            <button className="text-sm text-primary-600 hover:text-primary-700 dark:text-primary-400 font-medium">
+            <button
+              type="button"
+              onClick={() => navigate('/my-loans')}
+              className="text-sm text-primary-600 hover:text-primary-700 dark:text-primary-400 font-medium"
+            >
               View All Loans
             </button>
           </div>
@@ -653,16 +800,16 @@ export const MemberDashboard: React.FC = () => {
             {memberData.activeLoan ? (
               <>
                 <div className="flex justify-between items-center p-3 bg-muted/40 dark:bg-muted/20 rounded-lg border border-border">
-                  <span className="text-sm font-medium text-muted-foreground">Loan application submitted:</span>
+                  <span className="text-sm font-medium text-muted-foreground">Loan disbursed / started:</span>
                   <span className="text-sm font-bold text-foreground">{new Date(memberData.activeLoan.startDate).toLocaleDateString()}</span>
                 </div>
                 <div className="flex justify-between items-center p-3 bg-muted/40 dark:bg-muted/20 rounded-lg border border-border">
-                  <span className="text-sm font-medium text-muted-foreground">Amount approved:</span>
-                  <span className="text-sm font-bold text-primary-600 dark:text-primary-400">{toCurrency(memberData.activeLoan.amount)}</span>
+                  <span className="text-sm font-medium text-muted-foreground">Total repayable:</span>
+                  <span className="text-sm font-bold text-primary-600 dark:text-primary-400">{formatMoney(memberData.activeLoan.amount)}</span>
                 </div>
                 <div className="flex justify-between items-center p-3 bg-primary-50 dark:bg-primary-950/40 rounded-lg border border-primary-100 dark:border-primary-900/40">
                   <span className="text-sm font-medium text-primary-900 dark:text-primary-200">Outstanding balance:</span>
-                  <span className="text-lg font-bold text-red-600 dark:text-red-400">{toCurrency(memberData.activeLoan.balance)}</span>
+                  <span className="text-lg font-bold text-red-600 dark:text-red-400">{formatMoney(memberData.activeLoan.balance)}</span>
                 </div>
               </>
             ) : (
@@ -673,15 +820,19 @@ export const MemberDashboard: React.FC = () => {
           </div>
         </div>
 
-        {/* Layyah Applications (Non-FMCK) or WhatsApp Community Card (FMCK) */}
-        {!isFmck ? (
+        {/* Layyah Applications (when module enabled) or Official Community Card */}
+        {showLayyahModule ? (
           <div className="bg-card text-card-foreground border border-border p-6 rounded-xl shadow-sm">
             <div className="flex items-center justify-between mb-4">
               <h3 className="text-lg font-semibold text-foreground flex items-center">
                 <Heart className="w-5 h-5 mr-2 text-primary-600 dark:text-primary-400" />
                 Layyah Applications
               </h3>
-              <button className="text-sm text-primary-600 hover:text-primary-700 dark:text-primary-400 font-medium">
+              <button
+                type="button"
+                onClick={() => navigate('/my-layyah')}
+                className="text-sm text-primary-600 hover:text-primary-700 dark:text-primary-400 font-medium"
+              >
                 View All
               </button>
             </div>
@@ -697,7 +848,7 @@ export const MemberDashboard: React.FC = () => {
               </div>
               <div className="text-center p-3 bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/40 rounded-lg">
                 <div className="text-2xl font-bold text-amber-700 dark:text-amber-400">{memberData.pendingInvitations}</div>
-                <div className="text-sm text-muted-foreground">Pending Invites</div>
+                <div className="text-sm text-muted-foreground">Pending Requests</div>
               </div>
             </div>
 
@@ -749,7 +900,7 @@ export const MemberDashboard: React.FC = () => {
                 </h3>
               </div>
               <p className="text-sm text-muted-foreground mb-4">
-                Join our official WhatsApp group for members of Federal Medical Centre Kumo Staff MPCS to receive announcements, updates, and community support.
+                Join our official WhatsApp group for members of {activeSettings.cooperative_name || tenant?.name || 'the Cooperative'} to receive announcements, updates, and community support.
               </p>
             </div>
 
@@ -838,7 +989,8 @@ export const MemberDashboard: React.FC = () => {
                 Loan Repayment Overview
               </h3>
               <button
-                onClick={() => window.location.href = '/my-loans'}
+                type="button"
+                onClick={() => navigate('/my-loans')}
                 className="text-sm text-primary-600 hover:text-primary-700 dark:text-primary-400 font-medium"
               >
                 View Full Details →
@@ -849,19 +1001,19 @@ export const MemberDashboard: React.FC = () => {
             <div className="grid grid-cols-1 md:grid-cols-4 gap-4 mb-4">
               <div className="p-4 bg-primary-50/50 dark:bg-primary-950/30 border border-primary-100 dark:border-primary-900/40 rounded-lg">
                 <div className="text-sm text-primary-700 dark:text-primary-300">Loan Amount</div>
-                <div className="text-xl font-bold text-primary-900 dark:text-primary-100">{toCurrency(memberData.activeLoan.amount)}</div>
+                <div className="text-xl font-bold text-primary-900 dark:text-primary-100">{formatMoney(memberData.activeLoan.amount)}</div>
               </div>
               <div className="p-4 bg-primary-50 dark:bg-primary-950/40 border border-primary-100 dark:border-primary-900/40 rounded-lg">
                 <div className="text-sm text-primary-700 dark:text-primary-300">Amount Paid</div>
-                <div className="text-xl font-bold text-primary-900 dark:text-primary-100">{toCurrency((memberData.activeLoan.amount || 0) - (memberData.activeLoan.balance || 0))}</div>
+                <div className="text-xl font-bold text-primary-900 dark:text-primary-100">{formatMoney(memberData.activeLoan.paid)}</div>
               </div>
               <div className="p-4 bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/40 rounded-lg">
                 <div className="text-sm text-amber-700 dark:text-amber-300">Outstanding</div>
-                <div className="text-xl font-bold text-amber-900 dark:text-amber-100">{toCurrency(memberData.activeLoan.balance)}</div>
+                <div className="text-xl font-bold text-amber-900 dark:text-amber-100">{formatMoney(memberData.activeLoan.balance)}</div>
               </div>
               <div className="p-4 bg-primary-100/50 dark:bg-primary-950/60 border border-primary-200 dark:border-primary-900/50 rounded-lg">
                 <div className="text-sm text-primary-700 dark:text-primary-300">Monthly Payment</div>
-                <div className="text-xl font-bold text-primary-900 dark:text-primary-100">{toCurrency(memberData.activeLoan.monthlyPayment)}</div>
+                <div className="text-xl font-bold text-primary-900 dark:text-primary-100">{formatMoney(memberData.activeLoan.monthlyPayment)}</div>
               </div>
             </div>
 
@@ -872,10 +1024,10 @@ export const MemberDashboard: React.FC = () => {
                 <div>
                   <div className="text-sm font-medium text-amber-900 dark:text-amber-200">Next Payment Due</div>
                   <div className="text-sm text-amber-800 dark:text-amber-300">
-                    {toCurrency(memberData.activeLoan.monthlyPayment)} due on {memberData.activeLoan.nextPayment}
+                    {formatMoney(memberData.activeLoan.monthlyPayment)} due on {memberData.activeLoan.nextPayment || 'next repayment cycle'}
                   </div>
                   <div className="text-xs text-amber-700 dark:text-amber-400 mt-1">
-                    {memberData.activeLoan.paymentsLeft} payments remaining
+                    {memberData.activeLoan.paymentsLeft} payment{memberData.activeLoan.paymentsLeft === 1 ? '' : 's'} remaining
                   </div>
                 </div>
               </div>

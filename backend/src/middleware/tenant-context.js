@@ -80,7 +80,12 @@ const tenantContext = async (req, res, next) => {
     if (!tenant && (!tokenUser || tokenUser.role === 'super_admin')) {
       const headerTenantId = req.headers['x-tenant-id'] || req.headers['X-Tenant-Id'] || req.query?.tenant;
       if (headerTenantId) {
-        tenant = await Tenant.findOne({ where: { id: headerTenantId, status: 'active' } });
+        tenant = await Tenant.findOne({
+          where: {
+            [Op.or]: [{ id: headerTenantId }, { subdomain: headerTenantId }],
+            status: 'active'
+          }
+        });
       }
     }
 

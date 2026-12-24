@@ -263,6 +263,7 @@ class TenantSettingsService {
 
       // Bye-Law & Onboarding Policy Toggles (Non-Hardcoded, per-tenant)
       auto_generate_psn: false,
+      allow_non_napps_registration: true,
       require_profile_completion: false,
       require_nin_or_bvn_for_loan: false,
       require_guarantor_savings_coverage: false,
@@ -298,7 +299,7 @@ class TenantSettingsService {
    * Helper to map keys to Settings categories
    */
   getCategoryForKey(key) {
-    if (['cooperative_name', 'registration_number', 'address', 'contact_email', 'contact_phone', 'contact_website', 'support_phone', 'cooperative_logo', 'currency_code', 'currency_symbol', 'currency_name', 'bank_account_notice', 'registration_form_config', 'auto_generate_psn', 'require_profile_completion', 'require_bylaw_popup'].includes(key)) {
+    if (['cooperative_name', 'registration_number', 'address', 'contact_email', 'contact_phone', 'contact_website', 'support_phone', 'cooperative_logo', 'currency_code', 'currency_symbol', 'currency_name', 'bank_account_notice', 'registration_form_config', 'auto_generate_psn', 'allow_non_napps_registration', 'require_profile_completion', 'require_bylaw_popup'].includes(key)) {
       return 'general';
     }
     if (['contribution_mode', 'chronological_savings_only', 'minimum_savings', 'minimum_target_savings', 'target_savings_min_period', 'allow_voluntary_savings', 'savings_withdrawal_lock_months', 'max_savings_withdrawal_percent', 'registration_fee', 'auto_deduct_registration_fee', 'monthly_admin_fee', 'auto_deduct_monthly_admin_fee'].includes(key)) {

@@ -1,5 +1,6 @@
-const { User, MembershipApplication, Contribution, Loan, Expense, ActivityLog, LoanRepayment, Settings } = require('../models');
+const { User, MembershipApplication, Contribution, Loan, Expense, ActivityLog, LoanRepayment, Settings, ProfitShare, LayyahApplication } = require('../models');
 const { Op } = require('sequelize');
+const tenantSettingsService = require('../src/modules/settings/services/tenant-settings.service');
 
 const FMCK_WHATSAPP_GROUP_INVITE_URL = 'https://chat.whatsapp.com/GEhZDvBUnqWC3GoScriAYH';
 const DEFAULT_WHATSAPP_GROUP_INVITE_URL = 'https://chat.whatsapp.com/KLhdr510SRrIipgOkmzfjC';
@@ -177,15 +178,24 @@ const calculateMemberStats = async (userId) => {
       }
     });
 
-    // Get target savings from user's membership application
+    // Get total target savings contributed (approved)
+    const targetSavingContributedResult = await Contribution.sum('target_saving', {
+      where: {
+        user_id: userId,
+        status: 'approved'
+      }
+    });
+
+    // Get target savings & join date from user's membership application
     const user = await User.findByPk(userId, {
       include: [{
         model: MembershipApplication,
         as: 'membershipApplication',
-        required: false // Changed to false to avoid error if no application
+        required: false
       }]
     });
-    const targetSavings = user?.membershipApplication?.target_saving || 200000;
+    const targetSavings = parseFloat(user?.membershipApplication?.target_saving) || 0;
+    const memberSince = user?.membershipApplication?.application_date || user?.created_at || null;
 
     // Get loan balance (outstanding loan amounts)
     const loans = await Loan.findAll({
@@ -211,7 +221,7 @@ const calculateMemberStats = async (userId) => {
       });
       const totalRepaid = parseFloat(repaymentResult || 0);
 
-      const outstanding = totalRepayment - totalRepaid;
+      const outstanding = Math.max(0, totalRepayment - totalRepaid);
       loanBalance += outstanding;
       totalPaidLoans += totalRepaid;
 
@@ -228,6 +238,7 @@ const calculateMemberStats = async (userId) => {
     const currentYear = currentDate.getFullYear();
     
     let monthlySavings = 0;
+    let hasCurrentMonthContribution = false;
     try {
         const monthlySavingsResult = await Contribution.sum('total_amount', {
             where: {
@@ -238,9 +249,24 @@ const calculateMemberStats = async (userId) => {
             }
         });
         monthlySavings = monthlySavingsResult || 0;
+
+        const currentMonthCount = await Contribution.count({
+            where: {
+                user_id: userId,
+                status: { [Op.in]: ['approved', 'pending'] },
+                month: currentMonth,
+                year: currentYear
+            }
+        });
+        hasCurrentMonthContribution = currentMonthCount > 0;
     } catch (err) {
         console.warn('⚠️ Could not calculate monthly savings:', err.message);
     }
+
+    const nextDueDate = hasCurrentMonthContribution
+      ? new Date(currentYear, currentMonth, 1)
+      : new Date(currentYear, currentMonth - 1, 1);
+    const nextContributionDue = nextDueDate.toISOString().split('T')[0];
 
     // Get pending loans count
     const pendingLoans = await Loan.count({
@@ -258,18 +284,54 @@ const calculateMemberStats = async (userId) => {
         }
     });
 
-    // Get profit earned (mock)
-    const profitEarned = 0;
-    const profitShare = 0; // Alias for backward compatibility
+    // Real profit earned from ProfitShare table
+    let profitEarned = 0;
+    try {
+        const profitEarnedResult = await ProfitShare.sum('profit_amount', {
+            where: {
+                user_id: userId,
+                status: { [Op.in]: ['approved', 'paid'] }
+            }
+        });
+        profitEarned = parseFloat(profitEarnedResult || 0);
+    } catch (err) {
+        console.warn('⚠️ Could not calculate profit earned:', err.message);
+    }
+    const profitShare = profitEarned;
 
-    // Get Layyah stats (mock)
-    const totalLayyahApplications = 0;
-    const activeLayyahGroups = 0;
-    const pendingInvitations = 0;
+    // Real Layyah stats from LayyahApplication table
+    let totalLayyahApplications = 0;
+    let activeLayyahGroups = 0;
+    let pendingInvitations = 0;
+    try {
+        totalLayyahApplications = await LayyahApplication.count({
+            where: { user_id: userId }
+        });
+        activeLayyahGroups = await LayyahApplication.count({
+            where: {
+                user_id: userId,
+                kind: 'group',
+                status: { [Op.in]: ['pending', 'under_review', 'approved', 'disbursed'] }
+            }
+        });
+        pendingInvitations = await LayyahApplication.count({
+            where: {
+                user_id: userId,
+                status: 'pending'
+            }
+        });
+    } catch (err) {
+        console.warn('⚠️ Could not calculate layyah stats:', err.message);
+    }
+
+    const totalSavings = parseFloat(savingsResult || 0);
+    const totalInvestment = parseFloat(investmentResult || 0);
+    const totalTargetSaving = parseFloat(targetSavingContributedResult || 0);
 
     return {
-      totalSavings: savingsResult || 0,
-      totalInvestment: investmentResult || 0,
+      totalSavings,
+      totalInvestment,
+      totalTargetSaving,
       targetSavings,
       loanBalance,
       totalInvestmentLoans,
@@ -277,15 +339,18 @@ const calculateMemberStats = async (userId) => {
       totalPaidLoans,
       profitEarned,
       profitShare,
+      totalProfitShared: profitEarned,
       totalLayyahApplications,
       activeLayyahGroups,
       pendingInvitations,
+      memberSince,
+      nextContributionDue,
       // Additional fields for MemberStats interface
-      totalContributions: (savingsResult || 0) + (investmentResult || 0), // Approx
+      totalContributions: totalSavings + totalInvestment + totalTargetSaving,
       pendingLoans,
       approvedLoans,
       monthlySavings,
-      investmentBalance: investmentResult || 0
+      investmentBalance: totalInvestment
     };
 };
 
@@ -542,11 +607,13 @@ const getUnifiedDashboardData = async (req, res) => {
         responseData[userRole] = { stats };
     }
 
-    // Fetch active settings to provide dynamically configured limits
+    // Fetch active per-tenant settings (Admin Settings) merged over any legacy flat Settings keys
+    const tenantId = req.tenantId || req.user?.tenant_id || req.headers['x-tenant-id'] || 'default';
     let settingsMap = {};
     try {
         const allSettings = await Settings.findAll();
         for (const setting of allSettings) {
+            if (setting.key && setting.key.startsWith('tenant:')) continue;
             try {
                 settingsMap[setting.key] = JSON.parse(setting.value);
             } catch {
@@ -555,7 +622,16 @@ const getUnifiedDashboardData = async (req, res) => {
             }
         }
     } catch (settingsError) {
-        console.warn('⚠️ Could not fetch settings:', settingsError.message);
+        console.warn('⚠️ Could not fetch legacy settings:', settingsError.message);
+    }
+
+    try {
+        const tenantSettings = await tenantSettingsService.get(tenantId);
+        if (tenantSettings && typeof tenantSettings === 'object') {
+            settingsMap = { ...settingsMap, ...tenantSettings };
+        }
+    } catch (tenantSettingsErr) {
+        console.warn('⚠️ Could not fetch tenant settings:', tenantSettingsErr.message);
     }
 
     // --- Member Data (Available for all roles usually, or strictly for members) ---
@@ -565,20 +641,80 @@ const getUnifiedDashboardData = async (req, res) => {
     const contributions = await Contribution.findAll({
         where: { user_id: userId },
         limit: parseInt(limit),
-        order: [['created_at', 'DESC']]
+        order: [['year', 'DESC'], ['month', 'DESC'], ['created_at', 'DESC']]
     });
 
     const loans = await Loan.findAll({
-        where: { user_id: userId, status: { [Op.in]: ['active', 'disbursed', 'pending', 'waiting_disbursement'] } }
+        where: { user_id: userId, status: { [Op.in]: ['active', 'disbursed', 'pending', 'waiting_disbursement'] } },
+        order: [['created_at', 'DESC']]
     });
     
-    const activeLoan = loans.find(l => l.status === 'disbursed' || l.status === 'active');
+    const rawActiveLoan = loans.find(l => l.status === 'disbursed' || l.status === 'active');
+    let activeLoanPayload = null;
+    if (rawActiveLoan) {
+        const loanPlain = rawActiveLoan.toJSON ? rawActiveLoan.toJSON() : { ...rawActiveLoan };
+        const amountApproved = parseFloat(loanPlain.amount_approved) || parseFloat(loanPlain.amount_requested) || 0;
+        const totalRepayment = parseFloat(loanPlain.total_repayment) || amountApproved;
+        const repaymentSum = await LoanRepayment.sum('repayment_amount', {
+            where: { loan_id: loanPlain.id, user_id: userId }
+        });
+        const repaymentCount = await LoanRepayment.count({
+            where: { loan_id: loanPlain.id, user_id: userId }
+        });
+        const amountPaid = parseFloat(repaymentSum || 0);
+        const outstandingBalance = Math.max(0, totalRepayment - amountPaid);
+        const monthlyRepayment = parseFloat(loanPlain.monthly_repayment) || (
+            loanPlain.repayment_period_months > 0 ? totalRepayment / loanPlain.repayment_period_months : totalRepayment
+        );
+        const baseStart = loanPlain.first_repayment_date || loanPlain.disbursement_date || loanPlain.approval_date || loanPlain.created_at;
+        const startDateObj = baseStart ? new Date(baseStart) : new Date();
+        const nextPaymentDateObj = new Date(startDateObj);
+        nextPaymentDateObj.setMonth(nextPaymentDateObj.getMonth() + repaymentCount + (loanPlain.first_repayment_date ? 0 : 1));
+        const endDateObj = new Date(startDateObj);
+        endDateObj.setMonth(endDateObj.getMonth() + (Number(loanPlain.repayment_period_months) || 12));
+
+        activeLoanPayload = {
+            ...loanPlain,
+            amount_approved: amountApproved,
+            total_repayment: totalRepayment,
+            amount_paid: amountPaid,
+            outstanding_balance: outstandingBalance,
+            monthly_repayment: monthlyRepayment,
+            payments_left: monthlyRepayment > 0 ? Math.ceil(outstandingBalance / monthlyRepayment) : 0,
+            next_payment_date: nextPaymentDateObj.toISOString().split('T')[0],
+            end_date: endDateObj.toISOString().split('T')[0]
+        };
+    }
+
+    // Real profit shares for this member
+    let profitShares = [];
+    try {
+        const rows = await ProfitShare.findAll({
+            where: {
+                user_id: userId,
+                status: { [Op.ne]: 'cancelled' }
+            },
+            limit: parseInt(limit),
+            order: [['created_at', 'DESC']]
+        });
+        profitShares = rows.map(ps => ({
+            id: ps.id,
+            period: ps.period,
+            amount: parseFloat(ps.profit_amount) || 0,
+            share_percentage: parseFloat(ps.share_percentage) || 0,
+            status: ps.status,
+            date: ps.paid_at || ps.approved_at || ps.calculated_at || ps.created_at
+        }));
+    } catch (psErr) {
+        console.warn('⚠️ Could not fetch member profit shares:', psErr.message);
+    }
 
     responseData.member = {
         stats: memberStats,
         recentContributions: contributions,
-        activeLoan: activeLoan || null,
+        activeLoan: activeLoanPayload,
         loans: loans,
+        profitShares,
         settings: settingsMap
     };
 

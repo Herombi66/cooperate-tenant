@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { User, Briefcase, FileText, CheckCircle } from 'lucide-react';
 import toast from 'react-hot-toast';
 import api from '../services/api';
@@ -8,6 +8,7 @@ import { FmcksApplicationForm } from '../components/FmcksApplicationForm';
 
 export const MemberApplicationPage: React.FC = () => {
   const { tenant } = useTenant();
+  const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const tenantSlug = (searchParams.get('tenant') || tenant?.id || '').toLowerCase();
 
@@ -21,8 +22,22 @@ export const MemberApplicationPage: React.FC = () => {
 
   const [customFields, setCustomFields] = useState<any[]>([]);
   const autoGeneratePsn = Boolean(tenant?.settings?.auto_generate_psn) || tenantSlug === 'napps-mcs';
+  const allowNonNappsRegistration = tenant?.settings?.allow_non_napps_registration !== false;
+  const currencySymbol = tenant?.settings?.currency_symbol || '₦';
+  const registrationFee = tenant?.settings?.auto_deduct_registration_fee !== false
+    ? Number(tenant?.settings?.registration_fee ?? 2000)
+    : 0;
+  const monthlyAdminFee = tenant?.settings?.auto_deduct_monthly_admin_fee !== false
+    ? Number(tenant?.settings?.monthly_admin_fee ?? 1000)
+    : 0;
   const [membershipCategory, setMembershipCategory] = useState<'napps_member' | 'non_napps_member'>('napps_member');
   const [submittedResult, setSubmittedResult] = useState<{ psn: string; id: any; category: string } | null>(null);
+
+  useEffect(() => {
+    if (!allowNonNappsRegistration && membershipCategory === 'non_napps_member') {
+      setMembershipCategory('napps_member');
+    }
+  }, [allowNonNappsRegistration, membershipCategory]);
   const [formData, setFormData] = useState({
     personalInfo: {
       psn: '',
@@ -253,8 +268,8 @@ export const MemberApplicationPage: React.FC = () => {
 
       // Show success message
       toast.success(
-        `🎉 Application submitted successfully!\n\nApplication ID: ${applicationId}\nMembership No / PSN: ${submittedPsn}`,
-        { duration: 8000 }
+        `Application submitted successfully! Membership No / PSN: ${submittedPsn}. Redirecting to login...`,
+        { duration: 6000 }
       );
 
       // Reset form
@@ -291,8 +306,19 @@ export const MemberApplicationPage: React.FC = () => {
         customFields: Object.keys(formData.customFields).reduce((acc, key) => ({...acc, [key]: ''}), {})
       });
 
-      // Reset to first step
+      // Reset to first step and redirect back to login
       setCurrentStep(1);
+      const loginPath = tenantSlug && tenantSlug !== 'default'
+        ? `/login?tenant=${encodeURIComponent(tenantSlug)}`
+        : '/login';
+      navigate(loginPath, {
+        replace: true,
+        state: {
+          registrationSuccess: true,
+          psn: submittedPsn,
+          applicationId
+        }
+      });
 
     } catch (error: any) {
       console.error('Submission error:', error);
@@ -334,8 +360,10 @@ export const MemberApplicationPage: React.FC = () => {
       
       {autoGeneratePsn && (
         <div className="p-4 rounded-xl border border-emerald-200 bg-emerald-50/70 space-y-3">
-          <div className="text-sm font-bold text-gray-900">Select Registration Category *</div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="text-sm font-bold text-gray-900">
+            {allowNonNappsRegistration ? 'Select Registration Category *' : 'Registration Category'}
+          </div>
+          <div className={`grid grid-cols-1 ${allowNonNappsRegistration ? 'sm:grid-cols-2' : ''} gap-3`}>
             <button
               type="button"
               onClick={() => setMembershipCategory('napps_member')}
@@ -351,20 +379,22 @@ export const MemberApplicationPage: React.FC = () => {
               </div>
             </button>
 
-            <button
-              type="button"
-              onClick={() => setMembershipCategory('non_napps_member')}
-              className={`p-3.5 rounded-xl border-2 text-left transition-all ${
-                membershipCategory === 'non_napps_member'
-                  ? 'border-emerald-700 bg-white shadow-sm ring-2 ring-emerald-600/20'
-                  : 'border-gray-200 bg-white/70 hover:border-emerald-300'
-              }`}
-            >
-              <div className="font-bold text-sm text-gray-900">Register as Non-NAPPS Member</div>
-              <div className="text-xs text-gray-600 mt-1">
-                Other eligible applicant (Bye-Law Art. 8.2). Assigns ID format: <span className="font-mono font-semibold text-emerald-700">MCS-0001</span>
-              </div>
-            </button>
+            {allowNonNappsRegistration && (
+              <button
+                type="button"
+                onClick={() => setMembershipCategory('non_napps_member')}
+                className={`p-3.5 rounded-xl border-2 text-left transition-all ${
+                  membershipCategory === 'non_napps_member'
+                    ? 'border-emerald-700 bg-white shadow-sm ring-2 ring-emerald-600/20'
+                    : 'border-gray-200 bg-white/70 hover:border-emerald-300'
+                }`}
+              >
+                <div className="font-bold text-sm text-gray-900">Register as Non-NAPPS Member</div>
+                <div className="text-xs text-gray-600 mt-1">
+                  Other eligible applicant (Bye-Law Art. 8.2). Assigns ID format: <span className="font-mono font-semibold text-emerald-700">MCS-0001</span>
+                </div>
+              </button>
+            )}
           </div>
         </div>
       )}
@@ -686,17 +716,52 @@ export const MemberApplicationPage: React.FC = () => {
         )}
       </div>
 
-      <div className="bg-gray-50 p-4 rounded-lg">
-        <p className="text-sm text-gray-600">
-          <strong>Total Initial Contribution:</strong> ₦{((parseFloat(formData.cooperativeInfo.initialSavings) || 0) + (parseFloat(formData.cooperativeInfo.initialInvestment) || 0)).toLocaleString()}
-        </p>
-        <p className="text-xs text-gray-500 mt-1">
-          Minimum required: ₦5,000 combined. ₦2,000 entrance fee will be deducted from your first contribution.
-        </p>
-      </div>
+      {(() => {
+        const initSav = parseFloat(formData.cooperativeInfo.initialSavings) || 0;
+        const initInv = parseFloat(formData.cooperativeInfo.initialInvestment) || 0;
+        const grossInitial = initSav + initInv;
+        const firstDeduction = grossInitial > 0 ? registrationFee : 0;
+        const netCredited = Math.max(0, grossInitial - firstDeduction);
+        const isBelowFee = grossInitial > 0 && registrationFee > 0 && grossInitial <= registrationFee;
+
+        return (
+          <div
+            className={`px-3.5 py-2.5 rounded-lg border text-xs flex flex-wrap items-center justify-between gap-x-4 gap-y-1 ${
+              isBelowFee ? 'bg-amber-50 border-amber-300 text-amber-900' : 'bg-emerald-50/70 border-emerald-200 text-emerald-950'
+            }`}
+          >
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              <span>
+                Gross: <strong>{currencySymbol}{grossInitial.toLocaleString()}</strong>
+              </span>
+              {registrationFee > 0 && (
+                <>
+                  <span className="text-gray-400">−</span>
+                  <span className="text-red-700">
+                    Reg. Fee: <strong>{currencySymbol}{registrationFee.toLocaleString()}</strong>
+                  </span>
+                </>
+              )}
+              <span className="text-gray-400">=</span>
+              <span className="text-emerald-800 font-bold text-sm">
+                Net Credited: {currencySymbol}{netCredited.toLocaleString()}
+              </span>
+            </div>
+            {isBelowFee ? (
+              <span className="font-semibold text-amber-800">
+                Must exceed {currencySymbol}{registrationFee.toLocaleString()} fee
+              </span>
+            ) : monthlyAdminFee > 0 ? (
+              <span className="text-[11px] text-gray-600">
+                Monthly Admin Fee: {currencySymbol}{monthlyAdminFee.toLocaleString()}/mo
+              </span>
+            ) : null}
+          </div>
+        );
+      })()}
 
       <div>
-        <label htmlFor="membership-target-savings" className="block text-sm font-medium text-gray-700 mb-1">Target Monthly Savings (₦) - Optional</label>
+        <label htmlFor="membership-target-savings" className="block text-sm font-medium text-gray-700 mb-1">Target Monthly Savings ({currencySymbol}) - Optional</label>
         <input
           id="membership-target-savings"
           type="number"
@@ -716,7 +781,7 @@ export const MemberApplicationPage: React.FC = () => {
           value={formData.cooperativeInfo.reasonForJoining}
           onChange={(e) => handleInputChange('cooperativeInfo', 'reasonForJoining', e.target.value)}
           className="w-full border border-gray-300 rounded-lg px-3 py-2 focus:ring-2 focus:ring-primary-500 focus:border-transparent"
-          placeholder="Tell us why you want to join IMAN Cooperative..."
+          placeholder={`Tell us why you want to join ${tenant?.name || 'the Cooperative'}...`}
         />
       </div>
     </div>
@@ -734,7 +799,8 @@ export const MemberApplicationPage: React.FC = () => {
           <h4 className="font-medium text-gray-900 mb-2">Personal Information</h4>
           <p className="text-sm text-gray-600">
             <strong>Name:</strong> {formData.personalInfo.firstName} {formData.personalInfo.lastName}<br/>
-            <strong>PSN:</strong> {formData.personalInfo.psn}<br/>
+            {!autoGeneratePsn && <><strong>PSN:</strong> {formData.personalInfo.psn}<br/></>}
+            {autoGeneratePsn && <><strong>Category:</strong> {membershipCategory === 'non_napps_member' ? 'Non-NAPPS Member' : 'NAPPS Member'}<br/></>}
             <strong>Email:</strong> {formData.personalInfo.email}<br/>
             <strong>Phone:</strong> {formData.personalInfo.phone}<br/>
             <strong>Address:</strong> {formData.personalInfo.address}
@@ -757,15 +823,31 @@ export const MemberApplicationPage: React.FC = () => {
           </p>
         </div>
 
-        <div>
-          <h4 className="font-medium text-gray-900 mb-2">Cooperative Information</h4>
-          <p className="text-sm text-gray-600">
-            <strong>Initial Savings:</strong> ₦{(parseFloat(formData.cooperativeInfo.initialSavings) || 0).toLocaleString()}<br/>
-            <strong>Initial Investment:</strong> ₦{(parseFloat(formData.cooperativeInfo.initialInvestment) || 0).toLocaleString()}<br/>
-            <strong>Total Contribution:</strong> ₦{((parseFloat(formData.cooperativeInfo.initialSavings) || 0) + (parseFloat(formData.cooperativeInfo.initialInvestment) || 0)).toLocaleString()}<br/>
-            <strong>Target Savings:</strong> ₦{(parseFloat(formData.cooperativeInfo.targetSavings) || 0).toLocaleString()}
-          </p>
-        </div>
+        {(() => {
+          const initSav = parseFloat(formData.cooperativeInfo.initialSavings) || 0;
+          const initInv = parseFloat(formData.cooperativeInfo.initialInvestment) || 0;
+          const grossInitial = initSav + initInv;
+          const netCredited = Math.max(0, grossInitial - (grossInitial > 0 ? registrationFee : 0));
+          return (
+            <div>
+              <h4 className="font-medium text-gray-900 mb-2">Cooperative Information &amp; Fee Breakdown</h4>
+              <p className="text-sm text-gray-600">
+                <strong>Initial Savings:</strong> {currencySymbol}{initSav.toLocaleString()}<br/>
+                <strong>Initial Investment:</strong> {currencySymbol}{initInv.toLocaleString()}<br/>
+                <strong>Total Gross Contribution:</strong> {currencySymbol}{grossInitial.toLocaleString()}<br/>
+                {registrationFee > 0 && (
+                  <>
+                    <strong className="text-red-700">Registration Fee Deducted:</strong>{' '}
+                    <span className="text-red-700">- {currencySymbol}{registrationFee.toLocaleString()}</span><br/>
+                  </>
+                )}
+                <strong className="text-emerald-800">Net Credited to Account:</strong>{' '}
+                <span className="text-emerald-800 font-bold">{currencySymbol}{netCredited.toLocaleString()}</span><br/>
+                <strong>Target Savings:</strong> {currencySymbol}{(parseFloat(formData.cooperativeInfo.targetSavings) || 0).toLocaleString()}
+              </p>
+            </div>
+          );
+        })()}
       </div>
 
       <div className="bg-primary-50 p-4 rounded-lg">

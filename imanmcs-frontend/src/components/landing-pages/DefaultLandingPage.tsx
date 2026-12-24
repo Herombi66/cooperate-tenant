@@ -25,12 +25,13 @@ interface CooperativeItem {
 }
 
 const FALLBACK_COOPERATIVES: CooperativeItem[] = [
+  { id: 'napps-mcs', name: 'NAPPS Multipurpose Cooperative Society Limited (Gombe State)', cooperative_type: 'conventional' },
+  { id: 'fmcksmcs', name: 'FMCK SMCS', cooperative_type: 'conventional' },
   { id: 'habu', name: 'Habu Hashidu', cooperative_type: 'islamic' },
   { id: 'tafida', name: 'Tafida Cooperative', cooperative_type: 'islamic' },
   { id: 'kumo', name: 'kumo Cooperative', cooperative_type: 'islamic' },
   { id: 'al-mansur', name: 'Al-Mansur Cooperative', cooperative_type: 'islamic' },
   { id: 'wurojuli', name: 'Wuro Juli Women Cooperative', cooperative_type: 'islamic' },
-  { id: 'fmcksmcs', name: 'FMCK SMCS', cooperative_type: 'islamic' },
   { id: 'cands', name: 'CandS Cooperatives', cooperative_type: 'islamic' },
   { id: 'hero', name: 'Hero Cooperative', cooperative_type: 'conventional' }
 ];

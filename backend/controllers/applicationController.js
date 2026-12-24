@@ -164,9 +164,17 @@ const submitApplication = async (req, res) => {
     const tenantSettings = req.tenantSettings || {};
     const regFormConfig = tenantSettings.registration_form_config || {};
     const autoGeneratePsn = Boolean(tenantSettings.auto_generate_psn);
-    const membershipCategory = (req.body.membership_category || metadata.membership_category || 'napps_member') === 'non_napps_member'
+    const allowNonNappsRegistration = tenantSettings.allow_non_napps_registration !== false;
+    const requestedCategory = (req.body.membership_category || metadata.membership_category || 'napps_member') === 'non_napps_member'
       ? 'non_napps_member'
       : 'napps_member';
+    if (autoGeneratePsn && requestedCategory === 'non_napps_member' && !allowNonNappsRegistration && !auto_approve) {
+      return res.status(403).json({
+        success: false,
+        message: 'Non-NAPPS member registration is currently disabled by the cooperative administrator.'
+      });
+    }
+    const membershipCategory = requestedCategory;
     const isPsnRequired = autoGeneratePsn
       ? false
       : (regFormConfig.psn ? (regFormConfig.psn.visible !== false && regFormConfig.psn.required !== false) : true);

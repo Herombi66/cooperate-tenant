@@ -28,6 +28,9 @@ interface Contribution {
   receiptUrl?: string | null;
   notes?: string | null;
   rejectionReason?: string | null;
+  grossAmount?: number | null;
+  feeDeducted?: number | null;
+  feeLabel?: string | null;
 }
 
 interface MemberInfo {
@@ -509,7 +512,14 @@ ${sample2},target_savings,1500,12,2025,salary deduction`;
           confirmedAt: contrib.approval_date ? new Date(contrib.approval_date).toISOString().split('T')[0] : '',
           receiptUrl: contrib.metadata?.receipt_url || null,
           notes: contrib.notes || null,
-          rejectionReason: contrib.metadata?.rejection_reason || null
+          rejectionReason: contrib.metadata?.rejection_reason || null,
+          grossAmount: contrib.metadata?.gross_amount !== undefined && contrib.metadata?.gross_amount !== null
+            ? Number(contrib.metadata.gross_amount)
+            : null,
+          feeDeducted: contrib.metadata?.fee_deducted !== undefined && contrib.metadata?.fee_deducted !== null
+            ? Number(contrib.metadata.fee_deducted)
+            : null,
+          feeLabel: contrib.metadata?.fee_label || null
         };
         console.log('📊 [DEBUG] Processed contribution:', {
           id: data.id,
@@ -2035,7 +2045,7 @@ ${sample2},target_savings,1500,12,2025,salary deduction`;
               </div>
 
               <div className="bg-primary-50 p-4 rounded-lg">
-                <h4 className="text-sm font-medium text-primary-900 mb-2">Contribution Breakdown</h4>
+                <h4 className="text-sm font-medium text-primary-900 mb-2">Contribution Breakdown (Net Credited)</h4>
                 <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
                   <div>
                     <label className="block text-xs text-primary-700">Savings</label>
@@ -2054,12 +2064,37 @@ ${sample2},target_savings,1500,12,2025,salary deduction`;
                     <p className="text-sm font-semibold text-primary-900">₦{(selectedContribution.targetSaving || 0).toLocaleString()}</p>
                   </div>
                 </div>
-                <div className="mt-3 pt-3 border-t border-primary-200">
-                  <div className="flex justify-between items-center">
-                    <span className="text-sm font-medium text-primary-900">Total Amount</span>
-                    <span className="text-lg font-bold text-primary-900">₦{selectedContribution.totalAmount.toLocaleString()}</span>
+
+                {(selectedContribution.grossAmount !== null && selectedContribution.grossAmount !== undefined) ||
+                (selectedContribution.feeDeducted !== null && selectedContribution.feeDeducted !== undefined) ? (
+                  <div className="mt-3 pt-3 border-t border-primary-200 space-y-1.5 text-sm">
+                    <div className="flex justify-between items-center text-gray-700">
+                      <span>Bank Receipt / Transfer Amount (Gross)</span>
+                      <span className="font-semibold text-gray-900">
+                        ₦{(selectedContribution.grossAmount ?? (selectedContribution.totalAmount + (selectedContribution.feeDeducted || 0))).toLocaleString()}
+                      </span>
+                    </div>
+                    <div className="flex justify-between items-center text-amber-800">
+                      <span>Less: {selectedContribution.feeLabel || 'Administrative Fee'}</span>
+                      <span className="font-semibold">
+                        {(selectedContribution.feeDeducted || 0) > 0
+                          ? `-₦${(selectedContribution.feeDeducted || 0).toLocaleString()}`
+                          : '₦0'}
+                      </span>
+                    </div>
+                    <div className="pt-1.5 border-t border-primary-200 flex justify-between items-center">
+                      <span className="text-sm font-medium text-primary-900">Net Amount Credited</span>
+                      <span className="text-lg font-bold text-primary-900">₦{selectedContribution.totalAmount.toLocaleString()}</span>
+                    </div>
                   </div>
-                </div>
+                ) : (
+                  <div className="mt-3 pt-3 border-t border-primary-200">
+                    <div className="flex justify-between items-center">
+                      <span className="text-sm font-medium text-primary-900">Total Amount</span>
+                      <span className="text-lg font-bold text-primary-900">₦{selectedContribution.totalAmount.toLocaleString()}</span>
+                    </div>
+                  </div>
+                )}
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -2099,8 +2134,15 @@ ${sample2},target_savings,1500,12,2025,salary deduction`;
 
               {selectedContribution.receiptUrl && (
                 <div className="border border-gray-200 rounded-lg p-3 bg-gray-50 space-y-2">
-                  <div className="flex items-center justify-between">
-                    <label className="text-sm font-medium text-gray-700">Uploaded Payment Receipt</label>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <label className="text-sm font-medium text-gray-700">Uploaded Payment Receipt</label>
+                      {selectedContribution.grossAmount !== null && selectedContribution.grossAmount !== undefined && (
+                        <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800">
+                          Receipt Total: ₦{selectedContribution.grossAmount.toLocaleString()}
+                        </span>
+                      )}
+                    </div>
                     <a
                       href={`${API_URL}${selectedContribution.receiptUrl}`}
                       target="_blank"

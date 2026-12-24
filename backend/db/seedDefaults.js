@@ -1,5 +1,6 @@
 const bcrypt = require('bcryptjs');
-const { Tenant, PlatformAdmin, MembershipApplication, User } = require('../models');
+const { Tenant, PlatformAdmin, MembershipApplication, User, Settings, CustomField } = require('../models');
+const tenantSettingsService = require('../src/modules/settings/services/tenant-settings.service');
 
 async function seedDefaults() {
   try {
@@ -53,6 +54,130 @@ async function seedDefaults() {
     } else if (!fmckTenant.domain) {
       await fmckTenant.update({ domain: 'www.fmcksmcs.com' });
       console.log('✅ Set FMCKSMCS tenant domain to www.fmcksmcs.com');
+    }
+
+    // 2b. NAPPS Multipurpose Cooperative Society Limited (Gombe State) Tenant
+    const nappsTenantId = 'napps-mcs';
+    const nappsTenantName = 'NAPPS Multipurpose Cooperative Society Limited (Gombe State)';
+    let nappsTenant = await Tenant.findOne({ where: { id: nappsTenantId } });
+    if (!nappsTenant) {
+      const nappsSubdomainTaken = await Tenant.findOne({ where: { subdomain: 'napps' } });
+      nappsTenant = await Tenant.create({
+        id: nappsTenantId,
+        name: nappsTenantName,
+        subdomain: nappsSubdomainTaken ? nappsTenantId : 'napps',
+        cooperative_type: 'conventional',
+        status: 'active',
+        theme: {
+          primaryColor: '#0B5E28',
+          secondaryColor: '#EAB308',
+          logoUrl: '/napps-logo.jpg',
+          customLogoUrl: '/napps-logo.jpg'
+        },
+        features: {
+          landing_page: true,
+          loans: true,
+          layyah: false,
+          expenses: true,
+          profit_sharing: true,
+          withdrawals: true
+        }
+      });
+      console.log('✅ Created NAPPS MCS tenant (napps-mcs)');
+    }
+
+    // Seed initial NAPPS bye-law settings ONLY if not yet configured (preserves admin changes in production)
+    try {
+      const existingNappsConfig = await Settings.findOne({
+        where: { key: `tenant:${nappsTenantId}:config` },
+        skipTenant: true
+      });
+      if (!existingNappsConfig) {
+        await tenantSettingsService.update(nappsTenantId, {
+          cooperative_name: nappsTenantName,
+          cooperative_logo: '/napps-logo.jpg',
+          address: 'Gombe State Chapter, Nigeria',
+          contact_email: 'info@nappsmcs.org',
+          contribution_mode: 'member_self_upload',
+          auto_generate_psn: true,
+          allow_non_napps_registration: true,
+          require_profile_completion: true,
+          require_bylaw_popup: true,
+          require_nin_or_bvn_for_loan: true,
+          require_guarantors: true,
+          min_guarantors_count: 2,
+          require_guarantor_savings_coverage: true,
+          guarantor_savings_coverage_percent: 100,
+          enforce_guarantor_half_savings_cap: true,
+          guarantor_borrower_savings_cap_percent: 50,
+          chronological_savings_only: true,
+          non_interest_school_scheme: true,
+          profit_sharing_frequency: 'annual',
+          enforce_bylaw_dividend_eligibility: true,
+          dividend_cutoff_month: 6,
+          non_interest_profit_sharing: true,
+          enable_multi_stage_loan_approval: true,
+          require_distinct_loan_approvers: true,
+          loan_approval_stages: [
+            {
+              stage: 1,
+              label: 'Credit & Loans Committee / Treasurer Review',
+              roles: ['treasurer', 'financial_secretary', 'secretary'],
+              user_ids: []
+            },
+            {
+              stage: 2,
+              label: 'Management Committee / Chairman Final Approval',
+              roles: ['chairman', 'president', 'admin', 'super_admin'],
+              user_ids: []
+            }
+          ],
+          bank_account_notice: {
+            enabled: true,
+            bank_name: 'ZENITH BANK',
+            account_number: '1313473598',
+            account_name: 'NAPPS MCS',
+            display_seconds: 8
+          },
+          registration_form_config: {
+            psn: { visible: false, required: false, label: 'Membership No.' },
+            dateOfBirth: { visible: true, required: true, label: 'Date of Birth' },
+            gender: { visible: true, required: true, label: 'Gender' },
+            address: { visible: true, required: true, label: 'Residential Address' },
+            facilityName: { visible: true, required: true, label: 'School Name' },
+            position: { visible: true, required: true, label: 'Role in School (e.g. Proprietor)' },
+            yearsOfExperience: { visible: false, required: false, label: 'Years of Experience' },
+            monthlyIncome: { visible: true, required: false, label: 'Monthly Income Range' },
+            facilityAddress: { visible: true, required: true, label: 'School Address' },
+            initialSavings: { visible: true, required: true, label: 'Initial Monthly Savings (₦)' },
+            initialInvestment: { visible: true, required: false, label: 'Initial Monthly Investment (₦)' },
+            nextOfKin: { visible: true, required: false, label: 'Next of Kin Details' }
+          }
+        });
+        console.log('✅ Initialized NAPPS MCS bye-law settings');
+      }
+    } catch (nappsSettingsErr) {
+      console.warn('⚠️ NAPPS settings seed notice:', nappsSettingsErr.message);
+    }
+
+    // Seed default school_lga custom field for NAPPS if missing
+    try {
+      const existingNappsField = await CustomField.findOne({
+        where: { tenant_id: nappsTenantId, entity_type: 'User', field_key: 'school_lga' },
+        skipTenant: true
+      });
+      if (!existingNappsField) {
+        await CustomField.create({
+          tenant_id: nappsTenantId,
+          entity_type: 'User',
+          field_name: 'Local Government Area (LGA)',
+          field_key: 'school_lga',
+          field_type: 'text',
+          is_required: true
+        }, { skipTenant: true });
+      }
+    } catch (nappsFieldErr) {
+      console.warn('⚠️ NAPPS custom field seed notice:', nappsFieldErr.message);
     }
 
     const defaultPasswordHash = await bcrypt.hash('admin123', 10);
@@ -168,6 +293,44 @@ async function seedDefaults() {
         status: 'active'
       }, { skipTenant: true });
       console.log('✅ Verified FMCK Super Admin account');
+    }
+
+    // 4c. NAPPS Admin User (NAPPS-ADM-001) — created only if not present
+    let nappsAdminApp = await MembershipApplication.findOne({
+      where: { psn: 'NAPPS-ADM-001' },
+      skipTenant: true
+    });
+    if (!nappsAdminApp) {
+      nappsAdminApp = await MembershipApplication.create({
+        psn: 'NAPPS-ADM-001',
+        name: 'NAPPS Cooperative Administrator',
+        email: 'admin@nappsmcs.org',
+        phone: '08030000001',
+        facility_name: 'NAPPS Gombe Secretariat',
+        next_of_kin_name: 'Next of Kin',
+        next_of_kin_phone: '08030000002',
+        status: 'approved',
+        tenant_id: nappsTenantId,
+        savings: 0,
+        investment: 0
+      }, { skipTenant: true });
+      console.log('✅ Created NAPPS Admin application (NAPPS-ADM-001)');
+    }
+
+    let nappsAdminUser = await User.findOne({
+      where: { membership_application_id: nappsAdminApp.id },
+      skipTenant: true
+    });
+    if (!nappsAdminUser) {
+      nappsAdminUser = await User.create({
+        membership_application_id: nappsAdminApp.id,
+        tenant_id: nappsTenantId,
+        password_hash: defaultPasswordHash,
+        role: 'admin',
+        status: 'active',
+        is_default_password: true
+      }, { skipTenant: true });
+      console.log('✅ Created initial NAPPS Admin user (NAPPS-ADM-001 / admin123)');
     }
 
     // 5. Default Tenant Admin (ADM001 / admin@default.com)

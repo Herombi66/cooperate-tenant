@@ -88,6 +88,7 @@ export interface Settings {
     label?: string;
   }>;
   auto_generate_psn?: boolean;
+  allow_non_napps_registration?: boolean;
   require_profile_completion?: boolean;
   require_nin_or_bvn_for_loan?: boolean;
   require_guarantor_savings_coverage?: boolean;

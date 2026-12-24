@@ -20,10 +20,16 @@ interface Contribution {
   fixedDeposit: number;
   targetSaving: number;
   adminFee: number;
+  grossAmount: number;
+  feeLabel?: string | null;
+  enteredSavings?: number | null;
+  enteredInvestment?: number | null;
+  enteredTargetSaving?: number | null;
   total: number;
   date: string;
   status: 'confirmed' | 'pending' | 'processing' | 'rejected';
   receiptUrl?: string | null;
+  notes?: string | null;
   rejectionReason?: string | null;
 }
 
@@ -57,10 +63,18 @@ export const MyContributions: React.FC = () => {
   const contributionMode = tenant?.settings?.contribution_mode || 'deduct_at_source';
   const allowSelfUpload = contributionMode === 'member_self_upload' || contributionMode === 'both';
   const bankNotice = tenant?.settings?.bank_account_notice;
+  const currencySymbol = tenant?.settings?.currency_symbol || '₦';
+  const registrationFeeAmount = tenant?.settings?.auto_deduct_registration_fee === false
+    ? 0
+    : Number(tenant?.settings?.registration_fee ?? 2000);
+  const monthlyAdminFeeAmount = tenant?.settings?.auto_deduct_monthly_admin_fee === false
+    ? 0
+    : Number(tenant?.settings?.monthly_admin_fee ?? 1000);
 
   const [selectedPeriod, setSelectedPeriod] = useState('all');
   const [viewMode, setViewMode] = useState<'table' | 'chart'>('table');
   const [contributions, setContributions] = useState<Contribution[]>([]);
+  const [selectedReceiptContrib, setSelectedReceiptContrib] = useState<Contribution | null>(null);
   const [loading, setLoading] = useState(true);
   const [commitment, setCommitment] = useState<CommitmentInfo | null>(null);
   const [increaseRequests, setIncreaseRequests] = useState<ContributionIncreaseRequest[]>([]);
@@ -166,22 +180,43 @@ export const MyContributions: React.FC = () => {
       });
 
       // Transform the backend data to match our interface
-      const contribData = response.data.contributions.map((contrib: any) => ({
-        id: contrib.id.toString(),
-        month: Number(contrib.month),
-        year: Number(contrib.year),
-        period: `${contrib.month}/${contrib.year}`,
-        savings: parseFloat(contrib.savings) || 0,
-        investment: parseFloat(contrib.investment) || 0,
-        fixedDeposit: parseFloat(contrib.fixed_deposit) || 0,
-        targetSaving: parseFloat(contrib.target_saving) || 0,
-        adminFee: 1000,
-        total: parseFloat(contrib.total_amount) || 0,
-        date: new Date(contrib.contribution_date).toLocaleDateString('en-US'),
-        status: contrib.status === 'approved' ? 'confirmed' : contrib.status,
-        receiptUrl: contrib.metadata?.receipt_url || null,
-        rejectionReason: contrib.metadata?.rejection_reason || null
-      }));
+      const contribData = response.data.contributions.map((contrib: any) => {
+        const savings = parseFloat(contrib.savings) || 0;
+        const investment = parseFloat(contrib.investment) || 0;
+        const fixedDeposit = parseFloat(contrib.fixed_deposit) || 0;
+        const targetSaving = parseFloat(contrib.target_saving) || 0;
+        const total = parseFloat(contrib.total_amount) || 0;
+        const meta = contrib.metadata || {};
+        const hasFeeMeta = meta.fee_deducted !== undefined && meta.fee_deducted !== null;
+        const adminFee = hasFeeMeta ? Number(meta.fee_deducted) || 0 : monthlyAdminFeeAmount;
+        const grossAmount = meta.gross_amount !== undefined && meta.gross_amount !== null
+          ? Number(meta.gross_amount) || 0
+          : total + adminFee;
+        const feeLabel = meta.fee_label || (adminFee > 0 ? 'Monthly Admin Fee' : null);
+
+        return {
+          id: contrib.id.toString(),
+          month: Number(contrib.month),
+          year: Number(contrib.year),
+          period: `${contrib.month}/${contrib.year}`,
+          savings,
+          investment,
+          fixedDeposit,
+          targetSaving,
+          adminFee,
+          grossAmount,
+          feeLabel,
+          enteredSavings: meta.entered_savings !== undefined && meta.entered_savings !== null ? Number(meta.entered_savings) : null,
+          enteredInvestment: meta.entered_investment !== undefined && meta.entered_investment !== null ? Number(meta.entered_investment) : null,
+          enteredTargetSaving: meta.entered_target_saving !== undefined && meta.entered_target_saving !== null ? Number(meta.entered_target_saving) : null,
+          total,
+          date: new Date(contrib.contribution_date).toLocaleDateString('en-US'),
+          status: contrib.status === 'approved' ? 'confirmed' : contrib.status,
+          receiptUrl: meta.receipt_url || null,
+          notes: contrib.notes || null,
+          rejectionReason: meta.rejection_reason || null
+        };
+      });
 
       setContributions(contribData);
     } catch (error) {
@@ -198,16 +233,37 @@ export const MyContributions: React.FC = () => {
     (c) => c.month === uploadMonth && c.year === uploadYear
   );
 
+  // Live receipt & fee deduction calculations for the upload modal
+  const priorNonRejectedCount = contributions.filter(
+    (c) => c.status !== 'rejected' && c.id !== existingForSelectedPeriod?.id
+  ).length;
+  const isFirstContributionUpload = priorNonRejectedCount === 0;
+  const uploadApplicableFee = isFirstContributionUpload ? registrationFeeAmount : monthlyAdminFeeAmount;
+  const uploadFeeLabel = isFirstContributionUpload ? 'Registration / Entrance Fee' : 'Monthly Admin Fee';
+  const uploadSavNum = Math.max(0, parseFloat(uploadSavings) || 0);
+  const uploadInvNum = Math.max(0, parseFloat(uploadInvestment) || 0);
+  const uploadTgtNum = Math.max(0, parseFloat(uploadTargetSaving) || 0);
+  const uploadGrossTotal = uploadSavNum + uploadInvNum + uploadTgtNum;
+  const uploadNetTotal = Math.max(0, uploadGrossTotal - uploadApplicableFee);
+  const uploadNetSavings = uploadGrossTotal > 0 ? Math.round((uploadSavNum / uploadGrossTotal) * uploadNetTotal * 100) / 100 : 0;
+  const uploadNetInvestment = uploadGrossTotal > 0 ? Math.round((uploadInvNum / uploadGrossTotal) * uploadNetTotal * 100) / 100 : 0;
+  const uploadNetTarget = uploadGrossTotal > 0
+    ? Math.max(0, Math.round((uploadNetTotal - uploadNetSavings - uploadNetInvestment) * 100) / 100)
+    : 0;
+  const uploadFeeExceedsGross = uploadApplicableFee > 0 && uploadGrossTotal > 0 && uploadGrossTotal <= uploadApplicableFee;
+
   useEffect(() => {
     if (!showUploadModal) return;
     if (existingForSelectedPeriod) {
-      setUploadSavings(String(existingForSelectedPeriod.savings || 0));
-      setUploadInvestment(String(existingForSelectedPeriod.investment || 0));
-      setUploadTargetSaving(String(existingForSelectedPeriod.targetSaving || 0));
+      setUploadSavings(String(existingForSelectedPeriod.enteredSavings ?? existingForSelectedPeriod.savings ?? 0));
+      setUploadInvestment(String(existingForSelectedPeriod.enteredInvestment ?? existingForSelectedPeriod.investment ?? 0));
+      setUploadTargetSaving(String(existingForSelectedPeriod.enteredTargetSaving ?? existingForSelectedPeriod.targetSaving ?? 0));
+      setUploadNotes(existingForSelectedPeriod.notes || '');
     } else {
       setUploadSavings(String(commitment?.current_amount || ''));
       setUploadInvestment('0');
       setUploadTargetSaving('0');
+      setUploadNotes('');
     }
     setUploadReceipt(null);
   }, [showUploadModal, uploadMonth, uploadYear]);
@@ -219,6 +275,10 @@ export const MyContributions: React.FC = () => {
     const tgt = parseFloat(uploadTargetSaving) || 0;
     if (sav + inv + tgt <= 0) {
       toast.error('Total amount must be greater than 0');
+      return;
+    }
+    if (uploadApplicableFee > 0 && sav + inv + tgt <= uploadApplicableFee) {
+      toast.error(`Total receipt amount must exceed ${currencySymbol}${uploadApplicableFee.toLocaleString()} (${uploadFeeLabel})`);
       return;
     }
     if (!uploadReceipt && !existingForSelectedPeriod?.receiptUrl) {
@@ -265,7 +325,8 @@ export const MyContributions: React.FC = () => {
   const totalInvestment = contributions.reduce((sum, contrib) => sum + contrib.investment, 0);
   const totalFixedDeposit = contributions.reduce((sum, contrib) => sum + contrib.fixedDeposit, 0);
   const totalTargetSaving = contributions.reduce((sum, contrib) => sum + contrib.targetSaving, 0);
-  const grandTotal = totalSavings + totalInvestment + totalFixedDeposit + totalTargetSaving + (contributions.length * 1000);
+  const totalFeesDeducted = contributions.reduce((sum, contrib) => sum + (contrib.status === 'rejected' ? 0 : contrib.adminFee), 0);
+  const grandTotal = totalSavings + totalInvestment + totalFixedDeposit + totalTargetSaving + totalFeesDeducted;
 
   const getStatusColor = (status: string) => {
     switch (status) {
@@ -570,13 +631,13 @@ export const MyContributions: React.FC = () => {
               <thead className="bg-gray-50">
                 <tr>
                   <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Period</th>
-                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Savings</th>
-                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Investment</th>
+                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Savings (Net)</th>
+                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Investment (Net)</th>
                   <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Fixed Deposit</th>
-                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Admin Fee</th>
-                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Total</th>
+                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Fee Deducted</th>
+                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Net Credited</th>
                   <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Date</th>
-                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Status</th>
+                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Status / Receipt</th>
                 </tr>
               </thead>
               <tbody className="bg-white divide-y divide-gray-200">
@@ -586,19 +647,29 @@ export const MyContributions: React.FC = () => {
                       <div className="text-sm font-medium text-gray-900">{contribution.period}</div>
                     </td>
                     <td className="px-6 py-4 whitespace-nowrap">
-                      <div className="text-sm text-gray-900">₦{contribution.savings.toLocaleString()}</div>
+                      <div className="text-sm text-gray-900">{currencySymbol}{contribution.savings.toLocaleString()}</div>
                     </td>
                     <td className="px-6 py-4 whitespace-nowrap">
-                      <div className="text-sm text-gray-900">₦{contribution.investment.toLocaleString()}</div>
+                      <div className="text-sm text-gray-900">{currencySymbol}{contribution.investment.toLocaleString()}</div>
                     </td>
                     <td className="px-6 py-4 whitespace-nowrap">
-                      <div className="text-sm text-gray-900">₦{contribution.fixedDeposit.toLocaleString()}</div>
+                      <div className="text-sm text-gray-900">{currencySymbol}{contribution.fixedDeposit.toLocaleString()}</div>
                     </td>
                     <td className="px-6 py-4 whitespace-nowrap">
-                      <div className="text-sm text-gray-900">₦{contribution.adminFee.toLocaleString()}</div>
+                      <div className="text-sm font-medium text-amber-700">
+                        {contribution.adminFee > 0 ? `-${currencySymbol}${contribution.adminFee.toLocaleString()}` : `${currencySymbol}0`}
+                      </div>
+                      {contribution.feeLabel && contribution.adminFee > 0 && (
+                        <div className="text-[11px] text-gray-500">{contribution.feeLabel}</div>
+                      )}
                     </td>
                     <td className="px-6 py-4 whitespace-nowrap">
-                      <div className="text-sm font-medium text-gray-900">₦{contribution.total.toLocaleString()}</div>
+                      <div className="text-sm font-semibold text-emerald-700">{currencySymbol}{contribution.total.toLocaleString()}</div>
+                      {contribution.grossAmount > contribution.total && (
+                        <div className="text-[11px] text-gray-500">
+                          Receipt: {currencySymbol}{contribution.grossAmount.toLocaleString()}
+                        </div>
+                      )}
                     </td>
                     <td className="px-6 py-4 whitespace-nowrap">
                       <div className="text-sm text-gray-900">{contribution.date}</div>
@@ -609,17 +680,14 @@ export const MyContributions: React.FC = () => {
                           {getStatusIcon(contribution.status)}
                           <span className="ml-1 capitalize">{contribution.status}</span>
                         </span>
-                        {contribution.receiptUrl && (
-                          <a
-                            href={`${API_URL}${contribution.receiptUrl}`}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="inline-flex items-center gap-1 text-xs text-primary-600 hover:underline"
-                          >
-                            <ExternalLink className="w-3 h-3" />
-                            View Receipt
-                          </a>
-                        )}
+                        <button
+                          type="button"
+                          onClick={() => setSelectedReceiptContrib(contribution)}
+                          className="inline-flex items-center gap-1 text-left text-xs font-medium text-primary-600 hover:underline"
+                        >
+                          <FileText className="w-3 h-3" />
+                          {contribution.receiptUrl ? 'View Receipt & Fee Breakdown' : 'View Fee Breakdown'}
+                        </button>
                         {contribution.rejectionReason && (
                           <span className="text-[11px] text-red-600">{contribution.rejectionReason}</span>
                         )}
@@ -884,7 +952,7 @@ export const MyContributions: React.FC = () => {
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold text-gray-700 mb-1">Savings (₦) *</label>
+                  <label className="block text-xs font-semibold text-gray-700 mb-1">Savings ({currencySymbol}) *</label>
                   <input
                     type="number"
                     min="0"
@@ -897,7 +965,7 @@ export const MyContributions: React.FC = () => {
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-gray-700 mb-1">Investment (₦)</label>
+                  <label className="block text-xs font-semibold text-gray-700 mb-1">Investment ({currencySymbol})</label>
                   <input
                     type="number"
                     min="0"
@@ -908,7 +976,7 @@ export const MyContributions: React.FC = () => {
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-gray-700 mb-1">Target Saving (₦)</label>
+                  <label className="block text-xs font-semibold text-gray-700 mb-1">Target Saving ({currencySymbol})</label>
                   <input
                     type="number"
                     min="0"
@@ -918,6 +986,58 @@ export const MyContributions: React.FC = () => {
                     className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm"
                   />
                 </div>
+              </div>
+
+              {/* Live Receipt & Fee Deduction Summary */}
+              <div className={`p-3.5 rounded-xl border ${uploadFeeExceedsGross ? 'bg-red-50 border-red-200' : 'bg-emerald-50/70 border-emerald-200'}`}>
+                <div className="flex items-center justify-between mb-2">
+                  <span className="text-xs font-bold uppercase tracking-wide text-emerald-950">
+                    Receipt &amp; Fee Deduction Summary
+                  </span>
+                  <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-white border border-emerald-200 text-emerald-800">
+                    {isFirstContributionUpload ? 'First Contribution' : 'Monthly Contribution'}
+                  </span>
+                </div>
+                <div className="space-y-1.5 text-xs">
+                  <div className="flex justify-between text-gray-700">
+                    <span>Bank Receipt / Transfer Amount (Gross):</span>
+                    <span className="font-semibold text-gray-900">
+                      {currencySymbol}{uploadGrossTotal.toLocaleString()}
+                    </span>
+                  </div>
+                  <div className="flex justify-between text-amber-800">
+                    <span>Less: {uploadFeeLabel}:</span>
+                    <span className="font-semibold">
+                      {uploadApplicableFee > 0 ? `-${currencySymbol}${uploadApplicableFee.toLocaleString()}` : `${currencySymbol}0`}
+                    </span>
+                  </div>
+                  <div className="pt-1.5 mt-1 border-t border-emerald-200 flex justify-between text-sm font-bold text-emerald-900">
+                    <span>Net Amount Credited to Account:</span>
+                    <span>{currencySymbol}{uploadNetTotal.toLocaleString()}</span>
+                  </div>
+                </div>
+
+                {uploadNetTotal > 0 && (
+                  <div className="mt-2 pt-2 border-t border-emerald-200/70 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-emerald-900">
+                    <span>Net Savings: <strong>{currencySymbol}{uploadNetSavings.toLocaleString()}</strong></span>
+                    {uploadInvNum > 0 && (
+                      <span>Net Investment: <strong>{currencySymbol}{uploadNetInvestment.toLocaleString()}</strong></span>
+                    )}
+                    {uploadTgtNum > 0 && (
+                      <span>Net Target: <strong>{currencySymbol}{uploadNetTarget.toLocaleString()}</strong></span>
+                    )}
+                  </div>
+                )}
+
+                {uploadFeeExceedsGross ? (
+                  <p className="mt-2 text-xs font-semibold text-red-700">
+                    Your total deposit must exceed {currencySymbol}{uploadApplicableFee.toLocaleString()} to cover the {uploadFeeLabel.toLowerCase()}.
+                  </p>
+                ) : (
+                  <p className="mt-2 text-[11px] text-emerald-800">
+                    Upload your bank transfer receipt showing <strong>{currencySymbol}{uploadGrossTotal.toLocaleString()}</strong>. The {uploadFeeLabel.toLowerCase()} ({currencySymbol}{uploadApplicableFee.toLocaleString()}) is automatically deducted upon submission.
+                  </p>
+                )}
               </div>
 
               <div>
@@ -953,13 +1073,130 @@ export const MyContributions: React.FC = () => {
                 </button>
                 <button
                   type="submit"
-                  disabled={submittingUpload || existingForSelectedPeriod?.status === 'confirmed'}
+                  disabled={submittingUpload || existingForSelectedPeriod?.status === 'confirmed' || uploadFeeExceedsGross}
                   className="px-4 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 disabled:bg-gray-400 text-white text-sm font-semibold"
                 >
                   {submittingUpload ? 'Uploading...' : existingForSelectedPeriod ? 'Update Submission' : 'Submit Savings'}
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Contribution Receipt & Fee Deduction Breakdown Modal */}
+      {selectedReceiptContrib && (
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
+          <div className="bg-white rounded-2xl max-w-lg w-full max-h-[90vh] overflow-y-auto shadow-2xl">
+            <div className="p-5 border-b border-gray-200 flex items-center justify-between">
+              <div>
+                <h2 className="text-lg font-bold text-gray-900">
+                  Contribution Receipt &amp; Fee Breakdown
+                </h2>
+                <p className="text-xs text-gray-500">
+                  Period: {selectedReceiptContrib.period} &bull; Date: {selectedReceiptContrib.date}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedReceiptContrib(null)}
+                className="text-gray-400 hover:text-gray-600"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4">
+              <div className="p-4 rounded-xl bg-emerald-50/70 border border-emerald-200 space-y-2 text-sm">
+                <div className="flex justify-between text-gray-700">
+                  <span>Bank Transfer / Receipt Amount (Gross)</span>
+                  <span className="font-semibold text-gray-900">
+                    {currencySymbol}{selectedReceiptContrib.grossAmount.toLocaleString()}
+                  </span>
+                </div>
+                <div className="flex justify-between text-amber-800">
+                  <span>Less: {selectedReceiptContrib.feeLabel || 'Administrative Fee'}</span>
+                  <span className="font-semibold">
+                    {selectedReceiptContrib.adminFee > 0
+                      ? `-${currencySymbol}${selectedReceiptContrib.adminFee.toLocaleString()}`
+                      : `${currencySymbol}0`}
+                  </span>
+                </div>
+                <div className="pt-2 border-t border-emerald-200 flex justify-between font-bold text-emerald-900 text-base">
+                  <span>Net Amount Credited</span>
+                  <span>{currencySymbol}{selectedReceiptContrib.total.toLocaleString()}</span>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-center">
+                <div className="p-2.5 rounded-lg bg-gray-50 border border-gray-200">
+                  <div className="text-[11px] text-gray-500">Net Savings</div>
+                  <div className="text-sm font-bold text-gray-900">{currencySymbol}{selectedReceiptContrib.savings.toLocaleString()}</div>
+                </div>
+                <div className="p-2.5 rounded-lg bg-gray-50 border border-gray-200">
+                  <div className="text-[11px] text-gray-500">Net Investment</div>
+                  <div className="text-sm font-bold text-gray-900">{currencySymbol}{selectedReceiptContrib.investment.toLocaleString()}</div>
+                </div>
+                <div className="p-2.5 rounded-lg bg-gray-50 border border-gray-200">
+                  <div className="text-[11px] text-gray-500">Target Saving</div>
+                  <div className="text-sm font-bold text-gray-900">{currencySymbol}{selectedReceiptContrib.targetSaving.toLocaleString()}</div>
+                </div>
+                <div className="p-2.5 rounded-lg bg-gray-50 border border-gray-200">
+                  <div className="text-[11px] text-gray-500">Fixed Deposit</div>
+                  <div className="text-sm font-bold text-gray-900">{currencySymbol}{selectedReceiptContrib.fixedDeposit.toLocaleString()}</div>
+                </div>
+              </div>
+
+              {selectedReceiptContrib.notes && (
+                <div className="text-xs text-gray-700 bg-gray-50 p-3 rounded-lg border border-gray-200">
+                  <span className="font-semibold text-gray-900">Notes / Reference:</span> {selectedReceiptContrib.notes}
+                </div>
+              )}
+
+              {selectedReceiptContrib.receiptUrl ? (
+                <div className="border border-gray-200 rounded-xl p-3 bg-gray-50 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-semibold text-gray-700">Uploaded Bank Receipt</span>
+                    <a
+                      href={`${API_URL}${selectedReceiptContrib.receiptUrl}`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1 text-xs font-semibold text-primary-600 hover:underline"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" />
+                      Open Full Size
+                    </a>
+                  </div>
+                  {/\.(pdf)$/i.test(selectedReceiptContrib.receiptUrl) ? (
+                    <iframe
+                      src={`${API_URL}${selectedReceiptContrib.receiptUrl}`}
+                      title="Contribution Receipt"
+                      className="w-full h-64 rounded border border-gray-200 bg-white"
+                    />
+                  ) : (
+                    <img
+                      src={`${API_URL}${selectedReceiptContrib.receiptUrl}`}
+                      alt="Contribution Receipt"
+                      className="w-full max-h-72 object-contain rounded border border-gray-200 bg-white"
+                    />
+                  )}
+                </div>
+              ) : (
+                <div className="text-xs text-gray-500 italic text-center py-3 bg-gray-50 rounded-lg border border-dashed border-gray-300">
+                  No uploaded bank receipt attached for this record.
+                </div>
+              )}
+
+              <div className="pt-2 flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => setSelectedReceiptContrib(null)}
+                  className="px-4 py-2 rounded-lg bg-gray-100 hover:bg-gray-200 text-gray-800 text-sm font-semibold"
+                >
+                  Close
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       )}

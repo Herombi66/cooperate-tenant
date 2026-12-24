@@ -1,10 +1,10 @@
 import React, { useState } from 'react';
-import { useNavigate, Link } from 'react-router-dom';
+import { useNavigate, useLocation, Link } from 'react-router-dom';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { motion } from 'framer-motion';
-import { Eye, EyeOff, Heart } from 'lucide-react';
+import { Eye, EyeOff, Heart, CheckCircle } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useTenant } from '../contexts/TenantContext';
 import toast from 'react-hot-toast';
@@ -55,6 +55,8 @@ export const LoginPage: React.FC = () => {
   const { tenant } = useTenant();
   const { idLabel, isFmck } = useTenantTerminology();
   const navigate = useNavigate();
+  const location = useLocation();
+  const regState = (location.state as { registrationSuccess?: boolean; psn?: string; applicationId?: any } | null);
 
   const urlParams = new URLSearchParams(window.location.search);
   const queryTenant = urlParams.get('tenant');
@@ -77,6 +79,10 @@ export const LoginPage: React.FC = () => {
     formState: { errors },
   } = useForm<LoginFormData>({
     resolver: zodResolver(loginSchema),
+    defaultValues: {
+      psn: regState?.psn || '',
+      password: ''
+    }
   });
 
   const onSubmit = async (data: LoginFormData) => {
@@ -142,6 +148,26 @@ export const LoginPage: React.FC = () => {
             Sign in to your {tenant?.name || (isFmcksmcs ? 'FMC Kumo Staff MPCS Ltd' : 'Cooperative')} account
           </motion.p>
         </motion.div>
+
+        {regState?.registrationSuccess && (
+          <div className="p-4 rounded-lg bg-emerald-50 border border-emerald-300 text-emerald-950 text-sm space-y-1">
+            <div className="font-bold flex items-center gap-2 text-emerald-800">
+              <CheckCircle className="w-4 h-4 shrink-0" />
+              Registration Submitted Successfully
+            </div>
+            {regState.psn && (
+              <p className="text-xs">
+                Your Membership No / PSN:{' '}
+                <span className="font-mono font-bold bg-white px-2 py-0.5 rounded border border-emerald-200">
+                  {regState.psn}
+                </span>
+              </p>
+            )}
+            <p className="text-xs text-emerald-800">
+              Once your application is approved by the administrator, use your Membership No and credentials sent to your email to sign in.
+            </p>
+          </div>
+        )}
 
         <motion.div
           className="bg-white py-8 px-6 shadow-lg rounded-lg"

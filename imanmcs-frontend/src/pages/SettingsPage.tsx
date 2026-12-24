@@ -143,6 +143,7 @@ export const SettingsPage: React.FC = () => {
     // 11. Monthly administrative fee
     monthly_admin_fee: 1000,
     auto_deduct_monthly_admin_fee: true,
+    allow_non_napps_registration: true,
 
     // 12. Subscription status & Plan Tier
     subscription_status: 'active',
@@ -1126,6 +1127,30 @@ export const SettingsPage: React.FC = () => {
                       className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm"
                     />
                   </div>
+                </div>
+              </div>
+
+              {/* Registration Category Tabs Control */}
+              <div className="md:col-span-2 pt-4 border-t border-gray-200">
+                <div className="p-4 bg-emerald-50/70 rounded-xl border border-emerald-200 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                  <div>
+                    <h3 className="text-sm font-bold text-emerald-950">Allow Non-NAPPS Member Registration Tab</h3>
+                    <p className="text-xs text-emerald-800 mt-0.5">
+                      Control whether applicants see the <strong>Register as Non-NAPPS Member</strong> tab alongside the standard NAPPS member registration tab. Turn off to restrict public registration to NAPPS members only.
+                    </p>
+                  </div>
+                  <label className="relative inline-flex items-center cursor-pointer shrink-0">
+                    <input
+                      type="checkbox"
+                      checked={settings.allow_non_napps_registration !== false}
+                      onChange={(e) => handleSettingChange('allow_non_napps_registration', e.target.checked)}
+                      className="sr-only peer"
+                    />
+                    <div className="w-11 h-6 bg-gray-300 peer-focus:outline-none peer-focus:ring-2 peer-focus:ring-emerald-500 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-emerald-600"></div>
+                    <span className="ml-2.5 text-xs font-bold text-emerald-950">
+                      {settings.allow_non_napps_registration !== false ? 'Enabled' : 'Disabled'}
+                    </span>
+                  </label>
                 </div>
               </div>
             </div>
@@ -3227,9 +3252,31 @@ export const SettingsPage: React.FC = () => {
             <div>
               <h2 className="text-lg font-bold text-gray-900 flex items-center gap-2">
                 <Briefcase className="w-5 h-5 text-primary-600" />
-                Member Custom Profile Fields
+                Member Custom Profile Fields &amp; Registration Options
               </h2>
-              <p className="text-sm text-gray-500">Configure standard registration fields (show/remove, rename, required) and add custom dynamic fields</p>
+              <p className="text-sm text-gray-500">Configure registration tabs, standard registration fields (show/remove, rename, required), and custom dynamic fields</p>
+            </div>
+
+            {/* Registration Category Tabs Toggle (NAPPS vs Non-NAPPS) */}
+            <div className="p-4 bg-emerald-50/70 rounded-xl border border-emerald-200 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div>
+                <h3 className="text-sm font-bold text-emerald-950">Allow Non-NAPPS Member Registration Tab</h3>
+                <p className="text-xs text-emerald-800 mt-0.5">
+                  When enabled, applicants see both <strong>Register as NAPPS Member</strong> and <strong>Register as Non-NAPPS Member</strong> tabs on the registration form. Disable this to hide the Non-NAPPS tab and allow only NAPPS members to register.
+                </p>
+              </div>
+              <label className="relative inline-flex items-center cursor-pointer shrink-0">
+                <input
+                  type="checkbox"
+                  checked={settings.allow_non_napps_registration !== false}
+                  onChange={(e) => handleSettingChange('allow_non_napps_registration', e.target.checked)}
+                  className="sr-only peer"
+                />
+                <div className="w-11 h-6 bg-gray-300 peer-focus:outline-none peer-focus:ring-2 peer-focus:ring-emerald-500 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-emerald-600"></div>
+                <span className="ml-2.5 text-xs font-bold text-emerald-950">
+                  {settings.allow_non_napps_registration !== false ? 'Enabled' : 'Disabled'}
+                </span>
+              </label>
             </div>
 
             {/* Standard Registration Fields Configuration */}

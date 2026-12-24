@@ -41,8 +41,8 @@ export const ChangePassword: React.FC = () => {
       return;
     }
 
-    if (formData.newPassword.length < 8) {
-      toast.error('Password must be at least 8 characters long');
+    if (formData.newPassword.length < 6 || formData.newPassword.length > 16) {
+      toast.error('Password must be between 6 and 16 characters long');
       return;
     }
 
@@ -137,9 +137,10 @@ export const ChangePassword: React.FC = () => {
                   value={formData.newPassword}
                   onChange={handleInputChange}
                   className="pl-10 pr-10 block w-full px-3 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary-500 focus:border-transparent transition-colors"
-                  placeholder="Enter your new password"
+                  placeholder="Enter your new password (6-16 characters)"
                   required
-                  minLength={8}
+                  minLength={6}
+                  maxLength={16}
                 />
                 <button
                   type="button"
@@ -154,7 +155,7 @@ export const ChangePassword: React.FC = () => {
                 </button>
               </div>
               <div className="mt-1 text-xs text-gray-500">
-                Must be at least 8 characters long
+                Must be 6 to 16 characters long (digits or letters)
               </div>
             </div>
 
@@ -175,7 +176,8 @@ export const ChangePassword: React.FC = () => {
                   className="pl-10 pr-10 block w-full px-3 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary-500 focus:border-transparent transition-colors"
                   placeholder="Confirm your new password"
                   required
-                  minLength={8}
+                  minLength={6}
+                  maxLength={16}
                 />
                 <button
                   type="button"
@@ -241,7 +243,7 @@ export const ChangePassword: React.FC = () => {
               <h3 className="text-sm font-medium text-yellow-800">Password Security Tips</h3>
               <div className="mt-1 text-sm text-yellow-700">
                 <ul className="list-disc list-inside space-y-1">
-                  <li>Use at least 8 characters</li>
+                  <li>Use between 6 and 16 characters</li>
                   <li>Include uppercase and lowercase letters</li>
                   <li>Add numbers and special characters</li>
                   <li>Avoid using common phrases</li>
