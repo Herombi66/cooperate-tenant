@@ -899,8 +899,8 @@ const resetMemberPassword = async (req, res) => {
       });
     }
 
-    // Generate secure high-entropy temporary password (10 alphanumeric chars)
-    const newPassword = crypto.randomBytes(5).toString('hex');
+    // Generate 6-digit temporary password
+    const newPassword = crypto.randomInt(100000, 1000000).toString();
     const saltRounds = 10;
     const hashedPassword = await bcrypt.hash(newPassword, saltRounds);
 

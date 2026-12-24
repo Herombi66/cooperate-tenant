@@ -171,7 +171,7 @@ const assignMemberRole = async (req, res) => {
       const crypto = require('crypto');
       const bcrypt = require('bcryptjs');
 
-      const passwordToHash = crypto.randomBytes(5).toString('hex');
+      const passwordToHash = crypto.randomInt(100000, 1000000).toString();
       const hashedPassword = await bcrypt.hash(passwordToHash, 10);
 
       user = await User.create({
@@ -332,7 +332,7 @@ const assignAdditionalRole = async (req, res) => {
       const crypto = require('crypto');
       const bcrypt = require('bcryptjs');
 
-      password = crypto.randomBytes(5).toString('hex');
+      password = crypto.randomInt(100000, 1000000).toString();
       const hashedPassword = await bcrypt.hash(password, 10);
 
       // Create new user account for the leadership role (SAME membership application, different role and password)
@@ -711,7 +711,7 @@ const adminResetPassword = async (req, res) => {
     // Generate new secure default password
     const crypto = require('crypto');
     const bcrypt = require('bcryptjs');
-    const newPassword = crypto.randomBytes(5).toString('hex');
+    const newPassword = crypto.randomInt(100000, 1000000).toString();
     const hashedPassword = await bcrypt.hash(newPassword, 10);
 
     // Update user
