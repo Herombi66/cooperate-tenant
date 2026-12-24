@@ -200,6 +200,7 @@ class EmailService {
 
     const targetTenant = (info.tenantId || 'fmcksmcs').toString().toLowerCase().trim() || 'fmcksmcs';
     const isFmck = targetTenant === 'fmcksmcs' || targetTenant === 'fmck';
+    const isNapps = targetTenant === 'napps-mcs' || targetTenant === 'napps';
     const origin = (requestOrigin || info.requestOrigin || '').replace(/\/+$/, '');
     const isLocalOrigin = origin.includes('localhost') || origin.includes('127.0.0.1');
 
@@ -222,6 +223,8 @@ class EmailService {
       const envBase = (process.env.FRONTEND_URL || process.env.APP_URL || config.urls?.memberPortal || '').split(',')[0].trim().replace(/\/+$/, '');
       if (isFmck) {
         base = 'https://www.fmcksmcs.com';
+      } else if (isNapps) {
+        base = 'https://cooperative.nappsgombe.org';
       } else if (envBase && !envBase.includes('209.38.106.28')) {
         base = envBase;
       } else {

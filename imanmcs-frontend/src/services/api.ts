@@ -16,7 +16,13 @@ api.interceptors.request.use((config: InternalAxiosRequestConfig) => {
   }
 
   // Attach active tenant ID so backend always accurately scopes templates, documents, and receipts
-  const storedTenant = localStorage.getItem('previewTenantId') || localStorage.getItem('tenant_id') || localStorage.getItem('currentTenant');
+  const currentHost = (typeof window !== 'undefined' ? window.location.hostname : '').toLowerCase();
+  const hostTenant = (currentHost === 'cooperative.nappsgombe.org' || currentHost.includes('nappsgombe'))
+    ? 'napps-mcs'
+    : (currentHost.includes('fmcksmcs') || currentHost.includes('fmck'))
+      ? 'fmcksmcs'
+      : null;
+  const storedTenant = hostTenant || localStorage.getItem('previewTenantId') || localStorage.getItem('tenant_id') || localStorage.getItem('currentTenant');
   if (storedTenant) {
     const cleanTid = storedTenant.toLowerCase().trim();
     config.headers['x-tenant-id'] = (cleanTid === 'fmcksmcs' || cleanTid === 'fmck') ? 'fmcksmcs' : cleanTid;

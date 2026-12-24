@@ -65,6 +65,7 @@ async function seedDefaults() {
       nappsTenant = await Tenant.create({
         id: nappsTenantId,
         name: nappsTenantName,
+        domain: 'cooperative.nappsgombe.org',
         subdomain: nappsSubdomainTaken ? nappsTenantId : 'napps',
         cooperative_type: 'conventional',
         status: 'active',
@@ -84,6 +85,9 @@ async function seedDefaults() {
         }
       });
       console.log('✅ Created NAPPS MCS tenant (napps-mcs)');
+    } else if (!nappsTenant.domain) {
+      await nappsTenant.update({ domain: 'cooperative.nappsgombe.org' });
+      console.log('✅ Set NAPPS MCS tenant domain to cooperative.nappsgombe.org');
     }
 
     // Seed initial NAPPS bye-law settings ONLY if not yet configured (preserves admin changes in production)

@@ -98,6 +98,8 @@ const allowedOrigins = Array.from(new Set([
   "https://app.imanmcs.com",           // Member portal
   "https://admin.imanmcs.com",         // Admin portal
   "http://imanmcs.duckdns.org",        // Digital Ocean domain (HTTP)
+  "https://cooperative.nappsgombe.org", // NAPPS MCS Gombe custom domain
+  "http://cooperative.nappsgombe.org",  // NAPPS MCS Gombe custom domain (HTTP)
   "http://209.38.106.28:3000"          // Direct IP frontend (production/staging)
 ]));
 
@@ -116,6 +118,8 @@ const isAllowedOrigin = (origin) => {
     if (lowerHost.endsWith('.imanmcs.com')) return true;
     if (lowerHost === 'fmcksmcs.com' || lowerHost === 'www.fmcksmcs.com') return true;
     if (lowerHost.endsWith('.fmcksmcs.com') || lowerHost.includes('fmcksmcs')) return true;
+    if (lowerHost === 'cooperative.nappsgombe.org' || lowerHost === 'www.cooperative.nappsgombe.org') return true;
+    if (lowerHost === 'nappsgombe.org' || lowerHost.endsWith('.nappsgombe.org')) return true;
     if (lowerHost.endsWith('.duckdns.org') && lowerHost.includes('imanmcs')) return true;
     if (lowerHost.endsWith('.vercel.app')) return true;
     return false; // Reject unknown origins in production

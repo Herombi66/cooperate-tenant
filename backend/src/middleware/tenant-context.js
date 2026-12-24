@@ -42,6 +42,11 @@ const tenantContext = async (req, res, next) => {
       tenant = await Tenant.findOne({ where: { id: 'fmcksmcs', status: 'active' } });
     }
 
+    // 1c. Fast fallback for NAPPS MCS custom domain
+    if (!tenant && (hostname === 'cooperative.nappsgombe.org' || hostname.includes('nappsgombe'))) {
+      tenant = await Tenant.findOne({ where: { id: 'napps-mcs', status: 'active' } });
+    }
+
     // 2. Try to find by Subdomain if not found (e.g., coop1.imanmcs.com -> coop1)
     if (!tenant) {
       // Assuming the main app runs on imanmcs.com or similar

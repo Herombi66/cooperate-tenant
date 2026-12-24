@@ -165,6 +165,8 @@ export const TenantProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       let targetTenantId = tenantParam;
       if (currentHost.includes('fmcksmcs') || currentHost.includes('fmck')) {
         targetTenantId = 'fmcksmcs';
+      } else if (currentHost === 'cooperative.nappsgombe.org' || currentHost.includes('nappsgombe')) {
+        targetTenantId = 'napps-mcs';
       } else if (targetTenantId) {
         localStorage.setItem('previewTenantId', targetTenantId);
       } else {
