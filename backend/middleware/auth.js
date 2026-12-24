@@ -35,6 +35,32 @@ const authenticateToken = async (req, res, next) => {
     // Verify token
     const decoded = jwt.verify(token, process.env.JWT_SECRET);
 
+    // Virtual Maintenance Super Admin (not stored in users table)
+    if (decoded?.isMaintenanceSuperAdmin === true && decoded?.role === 'super_admin' && decoded?.tenant_id) {
+      req.user = {
+        id: null,
+        role: 'super_admin',
+        status: 'active',
+        tenant_id: decoded.tenant_id,
+        name: decoded.name || 'Care and Support Super Admin',
+        email: decoded.email || null,
+        is_default_password: false,
+        isMaintenanceSuperAdmin: true,
+        membershipApplication: {
+          id: null,
+          psn: null,
+          name: decoded.name || 'Care and Support Super Admin',
+          email: decoded.email || null
+        }
+      };
+      req.tenantId = decoded.tenant_id;
+      const tenantStorage = require('../src/middleware/tenant-storage');
+      if (typeof tenantStorage.enterWith === 'function') {
+        tenantStorage.enterWith(decoded.tenant_id);
+      }
+      return next();
+    }
+
     // Get user from database with membership application
     const user = await User.findByPk(decoded.id, {
       include: [{

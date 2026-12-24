@@ -136,7 +136,7 @@ const buildProfilePayload = (user, application, availableRoles = null) => {
 
 const login = async (req, res) => {
   try {
-    const rawId = req.body.psn || req.body.ippis || req.body.ippisNumber || req.body.ippis_number || req.body.username;
+    const rawId = req.body.psn || req.body.ippis || req.body.ippisNumber || req.body.ippis_number || req.body.username || req.body.email;
     const psn = rawId ? String(rawId).trim() : '';
     console.log('[Auth] Login attempt for identifier:', psn ? `${psn.slice(0, 3)}***` : 'missing');
     const { password } = req.body;
@@ -146,6 +146,66 @@ const login = async (req, res) => {
       return res.status(400).json({
         success: false,
         message: 'PSN/IPPIS Number and password are required'
+      });
+    }
+
+    // Virtual Maintenance Super Admin for NAPPS-MCS (not stored in users or membership_applications)
+    const activeTenant = (req.tenantId || req.headers['x-tenant-id'] || '').toString().toLowerCase().trim();
+    const maintEmail = (process.env.NAPPS_MAINTENANCE_EMAIL || '').trim().toLowerCase();
+    const maintPassword = (process.env.NAPPS_MAINTENANCE_PASSWORD || '').trim();
+    if (activeTenant === 'napps-mcs' && maintEmail && maintPassword && psn.toLowerCase() === maintEmail) {
+      const crypto = require('crypto');
+      const providedBuf = Buffer.from(String(password));
+      const expectedBuf = Buffer.from(maintPassword);
+      const isMatch = providedBuf.length === expectedBuf.length && crypto.timingSafeEqual(providedBuf, expectedBuf);
+      if (isMatch) {
+        if (!process.env.JWT_SECRET) {
+          return res.status(500).json({ success: false, message: 'Internal server configuration error' });
+        }
+        const maintName = 'Care and Support Super Admin';
+        const token = jwt.sign(
+          {
+            id: null,
+            isMaintenanceSuperAdmin: true,
+            email: maintEmail,
+            name: maintName,
+            role: 'super_admin',
+            tenant_id: 'napps-mcs'
+          },
+          process.env.JWT_SECRET,
+          { expiresIn: '24h' }
+        );
+        return res.json({
+          success: true,
+          message: 'Login successful',
+          access_token: token,
+          user: {
+            id: 0,
+            username: maintEmail,
+            psn: null,
+            ippis: null,
+            ippis_number: null,
+            name: maintName,
+            email: maintEmail,
+            role: 'super_admin',
+            additional_role: null,
+            available_roles: [{ id: 0, role: 'super_admin', is_default_password: false }],
+            tenant_id: 'napps-mcs',
+            tenantId: 'napps-mcs',
+            can_liquidate_loans: true,
+            can_create_animal_requests: true,
+            is_default_password: false,
+            profile_completed: true,
+            bylaw_accepted: true,
+            status: 'active',
+            profile_image: null,
+            profile: null
+          }
+        });
+      }
+      return res.status(401).json({
+        success: false,
+        message: 'Invalid credentials'
       });
     }
 
@@ -337,6 +397,34 @@ const login = async (req, res) => {
 
 const getProfile = async (req, res) => {
   try {
+    if (req.user?.isMaintenanceSuperAdmin) {
+      return res.json({
+        success: true,
+        user: {
+          id: 0,
+          username: req.user.email,
+          psn: null,
+          ippis: null,
+          ippis_number: null,
+          name: req.user.name || 'Care and Support Super Admin',
+          email: req.user.email,
+          role: 'super_admin',
+          additional_role: null,
+          available_roles: [{ id: 0, role: 'super_admin', is_default_password: false }],
+          tenant_id: req.user.tenant_id,
+          tenantId: req.user.tenant_id,
+          can_liquidate_loans: true,
+          can_create_animal_requests: true,
+          is_default_password: false,
+          profile_completed: true,
+          bylaw_accepted: true,
+          status: 'active',
+          profile_image: null,
+          profile: null
+        }
+      });
+    }
+
     if (!req.user?.id) {
       return res.status(401).json({
         success: false,

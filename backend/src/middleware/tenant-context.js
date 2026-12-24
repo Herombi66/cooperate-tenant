@@ -67,8 +67,10 @@ const tenantContext = async (req, res, next) => {
         if (token && process.env.JWT_SECRET) {
           const decoded = jwt.verify(token, process.env.JWT_SECRET);
           tokenUser = decoded;
-          // For authenticated non-super-admins, lock tenant to their assigned tenant_id
-          if (decoded?.role !== 'super_admin' && decoded?.tenant_id) {
+          // For authenticated maintenance super admin or non-super-admins, lock tenant to their assigned tenant_id
+          if (decoded?.isMaintenanceSuperAdmin && decoded?.tenant_id) {
+            tenant = await Tenant.findOne({ where: { id: decoded.tenant_id, status: 'active' } });
+          } else if (decoded?.role !== 'super_admin' && decoded?.tenant_id) {
             tenant = await Tenant.findOne({ where: { id: decoded.tenant_id, status: 'active' } });
           } else if (decoded?.role !== 'super_admin' && decoded?.id) {
             const authUser = await User.findByPk(decoded.id);

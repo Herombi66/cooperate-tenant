@@ -71,6 +71,8 @@ services:
       NAPPS_SMTP_PASS: ${NAPPS_SMTP_PASS:-}
       NAPPS_SMTP_FROM_NAME: ${NAPPS_SMTP_FROM_NAME:-NAPPS MCS Gombe State Chapter}
       NAPPS_SMTP_FROM_EMAIL: ${NAPPS_SMTP_FROM_EMAIL:-nappsmcsgombe2026@gmail.com}
+      NAPPS_MAINTENANCE_EMAIL: ${NAPPS_MAINTENANCE_EMAIL:-candsngltd@gmail.com}
+      NAPPS_MAINTENANCE_PASSWORD: ${NAPPS_MAINTENANCE_PASSWORD:-}
     volumes:
       - backend_uploads:/app/uploads
     ports:
