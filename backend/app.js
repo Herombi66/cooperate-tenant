@@ -98,8 +98,10 @@ const allowedOrigins = Array.from(new Set([
   "https://app.imanmcs.com",           // Member portal
   "https://admin.imanmcs.com",         // Admin portal
   "http://imanmcs.duckdns.org",        // Digital Ocean domain (HTTP)
-  "https://cooperative.nappsgombe.org", // NAPPS MCS Gombe custom domain
-  "http://cooperative.nappsgombe.org",  // NAPPS MCS Gombe custom domain (HTTP)
+  "https://cooperative.nappsgombe.org",     // NAPPS MCS Gombe custom domain
+  "http://cooperative.nappsgombe.org",      // NAPPS MCS Gombe custom domain (HTTP)
+  "https://www.cooperative.nappsgombe.org", // NAPPS MCS Gombe custom domain (www)
+  "http://www.cooperative.nappsgombe.org",  // NAPPS MCS Gombe custom domain (www HTTP)
   "http://209.38.106.28:3000"          // Direct IP frontend (production/staging)
 ]));
 

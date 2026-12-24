@@ -65,7 +65,7 @@ async function seedDefaults() {
       nappsTenant = await Tenant.create({
         id: nappsTenantId,
         name: nappsTenantName,
-        domain: 'cooperative.nappsgombe.org',
+        domain: 'www.cooperative.nappsgombe.org',
         subdomain: nappsSubdomainTaken ? nappsTenantId : 'napps',
         cooperative_type: 'conventional',
         status: 'active',
@@ -85,9 +85,9 @@ async function seedDefaults() {
         }
       });
       console.log('✅ Created NAPPS MCS tenant (napps-mcs)');
-    } else if (!nappsTenant.domain) {
-      await nappsTenant.update({ domain: 'cooperative.nappsgombe.org' });
-      console.log('✅ Set NAPPS MCS tenant domain to cooperative.nappsgombe.org');
+    } else if (!nappsTenant.domain || nappsTenant.domain === 'cooperative.nappsgombe.org') {
+      await nappsTenant.update({ domain: 'www.cooperative.nappsgombe.org' });
+      console.log('✅ Set NAPPS MCS tenant domain to www.cooperative.nappsgombe.org');
     }
 
     // Seed initial NAPPS bye-law settings ONLY if not yet configured (preserves admin changes in production)
@@ -102,6 +102,7 @@ async function seedDefaults() {
           cooperative_logo: '/napps-logo.jpg',
           address: 'Gombe State Chapter, Nigeria',
           contact_email: 'info@nappsmcs.org',
+          contact_website: 'https://www.cooperative.nappsgombe.org',
           contribution_mode: 'member_self_upload',
           auto_generate_psn: true,
           allow_non_napps_registration: true,

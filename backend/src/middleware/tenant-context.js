@@ -43,8 +43,8 @@ const tenantContext = async (req, res, next) => {
       tenant = await Tenant.findOne({ where: { id: 'fmcksmcs', status: 'active' } });
     }
 
-    // 1c. Fast fallback for NAPPS MCS custom domain
-    if (!tenant && (hostname === 'cooperative.nappsgombe.org' || hostname.includes('nappsgombe'))) {
+    // 1c. Fast fallback for NAPPS MCS custom domain (apex + www)
+    if (!tenant && (hostname === 'cooperative.nappsgombe.org' || hostname === 'www.cooperative.nappsgombe.org' || hostname.includes('nappsgombe'))) {
       tenant = await Tenant.findOne({ where: { id: 'napps-mcs', status: 'active' } });
     }
 

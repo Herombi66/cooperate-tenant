@@ -15,7 +15,7 @@ async function seedNappsDemo() {
     const tenantPayload = {
       id: tenantId,
       name: 'NAPPS Multipurpose Cooperative Society Limited (Gombe State)',
-      domain: 'cooperative.nappsgombe.org',
+      domain: 'www.cooperative.nappsgombe.org',
       subdomain: 'napps',
       cooperative_type: 'conventional',
       status: 'active',

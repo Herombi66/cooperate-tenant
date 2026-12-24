@@ -224,7 +224,7 @@ class EmailService {
       if (isFmck) {
         base = 'https://www.fmcksmcs.com';
       } else if (isNapps) {
-        base = 'https://cooperative.nappsgombe.org';
+        base = 'https://www.cooperative.nappsgombe.org';
       } else if (envBase && !envBase.includes('209.38.106.28')) {
         base = envBase;
       } else {
