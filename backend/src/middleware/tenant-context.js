@@ -11,7 +11,8 @@ const jwt = require('jsonwebtoken');
  */
 const tenantContext = async (req, res, next) => {
   try {
-    const rawHostname = req.hostname || '';
+    const rawHostHeader = (req.headers['x-forwarded-host'] || req.headers.host || req.hostname || '').toString();
+    const rawHostname = rawHostHeader.split(',')[0].trim().split(':')[0] || req.hostname || '';
     const hostname = rawHostname.toLowerCase();
     const strippedHost = hostname.replace(/^www\./, '');
     const withWwwHost = `www.${strippedHost}`;

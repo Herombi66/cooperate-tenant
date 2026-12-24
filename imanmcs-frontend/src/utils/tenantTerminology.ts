@@ -102,6 +102,10 @@ export interface LoanTypeOption {
 export const isNappsSchemeTenant = (tenant?: TenantConfig | null): boolean => {
   if (tenant?.settings?.non_interest_school_scheme) return true;
   if (tenant?.id?.toLowerCase() === 'napps-mcs') return true;
+  if (typeof window !== 'undefined') {
+    const hostname = window.location.hostname.toLowerCase();
+    if (hostname === 'cooperative.nappsgombe.org' || hostname.includes('nappsgombe')) return true;
+  }
   return false;
 };
 

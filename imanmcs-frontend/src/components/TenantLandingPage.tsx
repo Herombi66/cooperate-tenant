@@ -34,10 +34,13 @@ export const useTenantSlug = () => {
     return queryTenant.toLowerCase();
   }
 
-  // 3. Custom domain matching: if hostname contains 'fmcksmcs' or 'fmck'
+  // 3. Custom domain matching
   const hostname = (typeof window !== 'undefined' ? window.location.hostname : '').toLowerCase();
   if (hostname.includes('fmcksmcs') || hostname.includes('fmck')) {
     return 'fmcksmcs';
+  }
+  if (hostname === 'cooperative.nappsgombe.org' || hostname.includes('nappsgombe')) {
+    return 'napps-mcs';
   }
 
   // 4. Subdomain on custom domain (e.g. habu.imanmcs.com)

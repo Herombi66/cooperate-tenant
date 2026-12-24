@@ -67,7 +67,13 @@ axiosInstance.interceptors.request.use((config: InternalAxiosRequestConfig) => {
     config.headers.Authorization = `Bearer ${token}`;
   }
 
-  const tenantId = localStorage.getItem('previewTenantId') || localStorage.getItem('tenant_id');
+  const currentHost = (typeof window !== 'undefined' ? window.location.hostname : '').toLowerCase();
+  const hostTenant = (currentHost === 'cooperative.nappsgombe.org' || currentHost.includes('nappsgombe'))
+    ? 'napps-mcs'
+    : (currentHost.includes('fmcksmcs') || currentHost.includes('fmck'))
+      ? 'fmcksmcs'
+      : null;
+  const tenantId = hostTenant || localStorage.getItem('previewTenantId') || localStorage.getItem('tenant_id');
   if (tenantId) {
     config.headers = config.headers || {};
     config.headers['x-tenant-id'] = tenantId;
@@ -97,7 +103,13 @@ axiosInstance.interceptors.response.use(
     
     if (error.response?.status === 401) {
       console.log('🛡️ Unauthorized, clearing token');
-      const tenantParam = localStorage.getItem('previewTenantId') || localStorage.getItem('tenant_id');
+      const currentHost = (typeof window !== 'undefined' ? window.location.hostname : '').toLowerCase();
+      const hostTenant = (currentHost === 'cooperative.nappsgombe.org' || currentHost.includes('nappsgombe'))
+        ? 'napps-mcs'
+        : (currentHost.includes('fmcksmcs') || currentHost.includes('fmck'))
+          ? 'fmcksmcs'
+          : null;
+      const tenantParam = hostTenant || localStorage.getItem('previewTenantId') || localStorage.getItem('tenant_id');
       const isFmck = tenantParam?.toLowerCase() === 'fmcksmcs' || tenantParam?.toLowerCase() === 'fmck';
       const resolvedTenant = isFmck ? 'fmcksmcs' : (tenantParam && tenantParam !== 'default' ? tenantParam : '');
       localStorage.removeItem('token');
