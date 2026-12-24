@@ -107,6 +107,17 @@ class EmailService {
     } catch (error) {
       console.warn(`⚠️ [EmailService] Gmail initial verification notice: ${error.message} (will connect on send)`);
     }
+
+    // Verify NAPPS-MCS dedicated Nodemailer transporter on startup if configured
+    const { transporter: nappsTransporter, tenantSmtp: nappsSmtp } = this.getTransporterForTenant('napps-mcs');
+    if (nappsSmtp && nappsTransporter) {
+      try {
+        await nappsTransporter.verify();
+        console.log(`✅ [EmailService] NAPPS-MCS Nodemailer connected and verified (${nappsSmtp.user})`);
+      } catch (nappsErr) {
+        console.warn(`⚠️ [EmailService] NAPPS-MCS Nodemailer verification notice: ${nappsErr.message} (will connect on send)`);
+      }
+    }
   }
 
   /**
@@ -191,8 +202,8 @@ class EmailService {
   /**
    * Helper to resolve real per-tenant details (name, domain, support email, phone) from DB
    */
-  async resolveTenantInfo(tenantId = 'fmcksmcs', requestOrigin = null) {
-    const rawTid = (tenantId || 'fmcksmcs').toString().toLowerCase().trim();
+  async resolveTenantInfo(tenantId = null, requestOrigin = null) {
+    const rawTid = (tenantId || tenantStorage.getStore() || 'fmcksmcs').toString().toLowerCase().trim();
     const tid = rawTid || 'fmcksmcs';
     const isFmck = tid === 'fmcksmcs' || tid === 'fmck';
 
@@ -334,7 +345,7 @@ class EmailService {
   // 1. WELCOME EMAIL
   async sendWelcomeEmail(member, password, tenantId = null, requestOrigin = null) {
     const { name, email, psn } = member;
-    const tid = tenantId || member.tenant_id || member.tenantId || 'fmcksmcs';
+    const tid = tenantId || member.tenant_id || member.tenantId || tenantStorage.getStore() || 'fmcksmcs';
     const tenantInfo = await this.resolveTenantInfo(tid, requestOrigin);
     const portalLoginUrl = this.getPortalUrl('/login', tenantInfo, requestOrigin);
 
@@ -379,7 +390,7 @@ class EmailService {
   async sendRoleAssignmentEmail(member, roleDetails, tenantId = null, requestOrigin = null) {
     const { name, email, psn } = member;
     const { role, username, password } = roleDetails;
-    const tid = tenantId || member.tenant_id || member.tenantId || 'fmcksmcs';
+    const tid = tenantId || member.tenant_id || member.tenantId || tenantStorage.getStore() || 'fmcksmcs';
     const tenantInfo = await this.resolveTenantInfo(tid, requestOrigin);
     const portalLoginUrl = this.getPortalUrl('/login', tenantInfo, requestOrigin);
 
@@ -421,7 +432,7 @@ class EmailService {
   async sendAdminPasswordResetEmail(member, newPassword, adminName = "System Administrator", tenantId = null, requestOrigin = null) {
     const memberName = member.name || member.membershipApplication?.name || member.fullName || member.email || 'Member';
     const memberEmail = member.email || member.membershipApplication?.email;
-    const tid = tenantId || member.tenant_id || member.membershipApplication?.tenant_id || 'fmcksmcs';
+    const tid = tenantId || member.tenant_id || member.membershipApplication?.tenant_id || tenantStorage.getStore() || 'fmcksmcs';
     const tenantInfo = await this.resolveTenantInfo(tid, requestOrigin);
     const portalLoginUrl = this.getPortalUrl('/login', tenantInfo, requestOrigin);
 
@@ -466,7 +477,7 @@ class EmailService {
   async sendLoanDisbursementEmail(member, loanDetails, tenantId = null, requestOrigin = null) {
     const { name, email } = member;
     const { loanId, loanAmount, disbursedAmount } = loanDetails;
-    const tid = tenantId || member.tenant_id || member.tenantId || 'fmcksmcs';
+    const tid = tenantId || member.tenant_id || member.tenantId || tenantStorage.getStore() || 'fmcksmcs';
     const tenantInfo = await this.resolveTenantInfo(tid, requestOrigin);
 
     const context = {
@@ -505,7 +516,7 @@ class EmailService {
   async sendGuarantorNotificationEmail(grantor, loanDetails, tenantId = null, requestOrigin = null) {
     const { name, email } = grantor;
     const { loanId, loanAmount } = loanDetails;
-    const tid = tenantId || grantor.tenant_id || grantor.tenantId || 'fmcksmcs';
+    const tid = tenantId || grantor.tenant_id || grantor.tenantId || tenantStorage.getStore() || 'fmcksmcs';
     const tenantInfo = await this.resolveTenantInfo(tid, requestOrigin);
     const portalLoginUrl = this.getPortalUrl('/login', tenantInfo, requestOrigin);
 
@@ -564,7 +575,7 @@ ${tenantInfo.supportEmail}
   async sendComplaintConfirmationEmail(member, complaintDetails, tenantId = null, requestOrigin = null) {
     const { name, email } = member;
     const { ticketId, category, priority, description } = complaintDetails;
-    const tid = tenantId || member.tenant_id || member.tenantId || 'fmcksmcs';
+    const tid = tenantId || member.tenant_id || member.tenantId || tenantStorage.getStore() || 'fmcksmcs';
     const tenantInfo = await this.resolveTenantInfo(tid, requestOrigin);
 
     const priorityColors = {
@@ -613,7 +624,7 @@ ${tenantInfo.supportEmail}
     const { name: adminName, email: adminEmail } = admin.membershipApplication || admin;
     const { name: memberName } = member.membershipApplication || member;
     const { tracking_id, title, category, priority, description } = complaint;
-    const tid = tenantId || admin.tenant_id || member.tenant_id || 'fmcksmcs';
+    const tid = tenantId || admin.tenant_id || member.tenant_id || tenantStorage.getStore() || 'fmcksmcs';
     const tenantInfo = await this.resolveTenantInfo(tid, requestOrigin);
 
     const context = {
@@ -650,7 +661,7 @@ ${tenantInfo.supportEmail}
   async sendPasswordResetEmail(member, resetToken, tenantId = null, requestOrigin = null) {
     const memberName = member.name || member.membershipApplication?.name || member.fullName || member.email || 'Member';
     const memberEmail = member.email || member.membershipApplication?.email;
-    const tid = tenantId || member.tenant_id || member.membershipApplication?.tenant_id || 'fmcksmcs';
+    const tid = tenantId || member.tenant_id || member.membershipApplication?.tenant_id || tenantStorage.getStore() || 'fmcksmcs';
     const tenantInfo = await this.resolveTenantInfo(tid, requestOrigin);
 
     // If resetToken looks like a temporary raw password rather than a hash/token (e.g. 16 hex chars from admin reset)
@@ -719,7 +730,7 @@ ${tenantInfo.supportEmail}
   // 9. APPLICATION UNDER REVIEW EMAIL
   async sendUnderReviewEmail(application, tenantId = null, requestOrigin = null) {
     const { name, email, psn } = application;
-    const tid = tenantId || application.tenant_id || application.tenantId || 'fmcksmcs';
+    const tid = tenantId || application.tenant_id || application.tenantId || tenantStorage.getStore() || 'fmcksmcs';
     const tenantInfo = await this.resolveTenantInfo(tid, requestOrigin);
     const portalLoginUrl = this.getPortalUrl('/login', tenantInfo, requestOrigin);
 
@@ -769,7 +780,7 @@ ${tenantInfo.supportEmail}
   // 10. APPLICATION REJECTION EMAIL
   async sendRejectionEmail(application, rejectionReason = '', tenantId = null, requestOrigin = null) {
     const { name, email, psn } = application;
-    const tid = tenantId || application.tenant_id || application.tenantId || 'fmcksmcs';
+    const tid = tenantId || application.tenant_id || application.tenantId || tenantStorage.getStore() || 'fmcksmcs';
     const tenantInfo = await this.resolveTenantInfo(tid, requestOrigin);
     const portalLoginUrl = this.getPortalUrl('/login', tenantInfo, requestOrigin);
 
