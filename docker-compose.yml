@@ -64,6 +64,13 @@ services:
       SUPPORT_EMAIL: ${SUPPORT_EMAIL:-fmcksmcs@gmail.com}
       SUPPORT_PHONE: ${SUPPORT_PHONE:-+234 810 588 0201}
       BREVO_API_KEY: ${BREVO_API_KEY:-}
+      NAPPS_SMTP_HOST: ${NAPPS_SMTP_HOST:-smtp.gmail.com}
+      NAPPS_SMTP_PORT: ${NAPPS_SMTP_PORT:-587}
+      NAPPS_SMTP_SECURE: ${NAPPS_SMTP_SECURE:-false}
+      NAPPS_SMTP_USER: ${NAPPS_SMTP_USER:-}
+      NAPPS_SMTP_PASS: ${NAPPS_SMTP_PASS:-}
+      NAPPS_SMTP_FROM_NAME: ${NAPPS_SMTP_FROM_NAME:-NAPPS MCS Gombe State Chapter}
+      NAPPS_SMTP_FROM_EMAIL: ${NAPPS_SMTP_FROM_EMAIL:-nappsmcsgombe2026@gmail.com}
     volumes:
       - backend_uploads:/app/uploads
     ports:

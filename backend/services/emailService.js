@@ -5,10 +5,12 @@ const fs = require('fs').promises;
 const path = require('path');
 const config = require('../config/email');
 const { EmailLog } = require('../models');
+const tenantStorage = require('../src/middleware/tenant-storage');
 
 class EmailService {
   constructor() {
     this.transporter = null;
+    this.tenantTransporters = new Map();
     this.isSmtpConnected = false;
     this.createTransporter();
     if (process.env.NODE_ENV !== 'test') {
@@ -41,6 +43,61 @@ class EmailService {
     return this.transporter;
   }
 
+  /**
+   * Resolve optional per-tenant SMTP credentials from environment variables
+   * so each cooperative sends from its own authenticated email account.
+   */
+  getTenantSmtpConfig(tenantId) {
+    const tid = (tenantId || '').toString().toLowerCase().trim();
+    if (tid === 'napps-mcs' || tid === 'napps') {
+      const user = (process.env.NAPPS_SMTP_USER || '').trim();
+      const pass = (process.env.NAPPS_SMTP_PASS || '').trim();
+      if (user && pass) {
+        const port = parseInt(process.env.NAPPS_SMTP_PORT, 10) || 587;
+        const secureEnv = (process.env.NAPPS_SMTP_SECURE || '').toString().toLowerCase().trim();
+        const secure = secureEnv ? secureEnv === 'true' : port === 465;
+        return {
+          key: 'napps-mcs',
+          host: (process.env.NAPPS_SMTP_HOST || 'smtp.gmail.com').trim(),
+          port,
+          secure,
+          user,
+          pass,
+          fromName: (process.env.NAPPS_SMTP_FROM_NAME || 'NAPPS MCS Gombe State Chapter').trim(),
+          fromAddress: (process.env.NAPPS_SMTP_FROM_EMAIL || user).trim()
+        };
+      }
+    }
+    return null;
+  }
+
+  getTransporterForTenant(tenantId) {
+    const tenantSmtp = this.getTenantSmtpConfig(tenantId);
+    if (!tenantSmtp) {
+      return { transporter: this.createTransporter(), tenantSmtp: null };
+    }
+
+    if (!this.tenantTransporters.has(tenantSmtp.key)) {
+      console.log(`📧 [EmailService] Initializing tenant SMTP for ${tenantSmtp.key} (${tenantSmtp.user} via ${tenantSmtp.host}:${tenantSmtp.port})...`);
+      const t = nodemailer.createTransport({
+        service: tenantSmtp.host.includes('gmail') ? 'gmail' : undefined,
+        host: tenantSmtp.host,
+        port: tenantSmtp.port,
+        secure: tenantSmtp.secure,
+        auth: {
+          user: tenantSmtp.user,
+          pass: tenantSmtp.pass
+        },
+        tls: {
+          rejectUnauthorized: false
+        }
+      });
+      this.tenantTransporters.set(tenantSmtp.key, t);
+    }
+
+    return { transporter: this.tenantTransporters.get(tenantSmtp.key), tenantSmtp };
+  }
+
   async initialize() {
     try {
       this.createTransporter();
@@ -56,9 +113,8 @@ class EmailService {
    * Send a single email directly via Gmail Nodemailer
    */
   async sendEmail({ to, subject, template, context, text, attachments = [], replyTo, headers, tags, fromName }) {
-    if (!this.transporter) {
-      this.createTransporter();
-    }
+    const activeTenantId = context?.tenant_id || tenantStorage.getStore() || null;
+    const { transporter: activeTransporter, tenantSmtp } = this.getTransporterForTenant(activeTenantId);
 
     // Pre-load HTML template or fallback
     let html = null;
@@ -70,8 +126,8 @@ class EmailService {
       }
     }
 
-    const senderName = fromName || context?.cooperative_name || config.from?.name || 'Cooperative Society';
-    const senderAddress = config.from?.address || config.smtp?.auth?.user || 'fmcksmcs@gmail.com';
+    const senderName = tenantSmtp?.fromName || fromName || context?.cooperative_name || config.from?.name || 'Cooperative Society';
+    const senderAddress = tenantSmtp?.fromAddress || config.from?.address || config.smtp?.auth?.user || 'fmcksmcs@gmail.com';
     const formattedFrom = `"${senderName.replace(/"/g, '')}" <${senderAddress}>`;
 
     const mailOptions = {
@@ -81,13 +137,13 @@ class EmailService {
       text: text || 'Please view this email in a HTML compatible client.',
       html: html,
       attachments,
-      replyTo: replyTo || context?.support_email || senderAddress,
+      replyTo: replyTo || tenantSmtp?.fromAddress || context?.support_email || senderAddress,
       headers: headers
     };
 
     try {
-      console.log(`📧 [EmailService] Sending via Gmail as "${senderName}" to ${to}: "${subject}"...`);
-      const info = await this.transporter.sendMail(mailOptions);
+      console.log(`📧 [EmailService] Sending via Gmail (${tenantSmtp ? tenantSmtp.user : config.smtp.auth.user}) as "${senderName}" to ${to}: "${subject}"...`);
+      const info = await activeTransporter.sendMail(mailOptions);
       console.log(`✅ [EmailService] Sent successfully via Gmail to ${to} (MessageId: ${info.messageId})`);
       this.isSmtpConnected = true;
 
@@ -169,9 +225,14 @@ class EmailService {
       tenantRecord?.name ||
       (isFmck ? (config.from?.name || 'FMCK SMCS') : `${tid.toUpperCase()} Cooperative Society`);
 
+    const isNapps = tid === 'napps-mcs' || tid === 'napps';
+    const nappsFromEmail = (process.env.NAPPS_SMTP_FROM_EMAIL || '').trim();
     const resolvedSupportEmail =
-      tenantCfg.contact_email ||
-      (isFmck ? (config.support?.email || config.smtp?.auth?.user || 'fmcksmcs@gmail.com') : `support@${tenantRecord?.domain || `${tid}.com`}`);
+      (isNapps && nappsFromEmail && (!tenantCfg.contact_email || tenantCfg.contact_email === 'info@nappsmcs.org'))
+        ? nappsFromEmail
+        : (tenantCfg.contact_email ||
+          (isNapps ? (nappsFromEmail || 'nappsmcsgombe2026@gmail.com') : null) ||
+          (isFmck ? (config.support?.email || config.smtp?.auth?.user || 'fmcksmcs@gmail.com') : `support@${tenantRecord?.domain || `${tid}.com`}`));
 
     const resolvedSupportPhone =
       tenantCfg.support_phone ||

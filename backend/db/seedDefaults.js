@@ -101,7 +101,7 @@ async function seedDefaults() {
           cooperative_name: nappsTenantName,
           cooperative_logo: '/napps-logo.jpg',
           address: 'Gombe State Chapter, Nigeria',
-          contact_email: 'info@nappsmcs.org',
+          contact_email: 'nappsmcsgombe2026@gmail.com',
           contact_website: 'https://www.cooperative.nappsgombe.org',
           contribution_mode: 'member_self_upload',
           auto_generate_psn: true,
