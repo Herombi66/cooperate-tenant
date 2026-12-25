@@ -265,12 +265,41 @@ export const TenantProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               existing.forEach((el) => el.parentNode?.removeChild(el));
 
               const ts = Date.now();
-              const icons = [
-                { rel: 'icon', type: 'image/png', sizes: '32x32', href: `/favicon-32x32.png?v=${ts}` },
-                { rel: 'icon', type: 'image/png', sizes: '16x16', href: `/favicon-16x16.png?v=${ts}` },
-                { rel: 'shortcut icon', type: 'image/x-icon', href: `/favicon.ico?v=${ts}` },
-                { rel: 'apple-touch-icon', sizes: '180x180', href: `/apple-touch-icon.png?v=${ts}` }
-              ];
+              const isNapps =
+                config.id?.toLowerCase() === 'napps-mcs' ||
+                currentHost === 'cooperative.nappsgombe.org' ||
+                currentHost === 'www.cooperative.nappsgombe.org' ||
+                currentHost.includes('nappsgombe');
+
+              const configuredFavicon =
+                config.theme?.faviconUrl && config.theme.faviconUrl !== '/favicon.ico'
+                  ? config.theme.faviconUrl
+                  : null;
+              const customIconHref = isNapps
+                ? (configuredFavicon || config.theme?.logoUrl || config.settings?.cooperative_logo || '/napps-logo.jpg')
+                : (!isFmck ? (configuredFavicon || config.theme?.logoUrl || config.settings?.cooperative_logo || null) : null);
+
+              const iconType = customIconHref
+                ? (customIconHref.toLowerCase().endsWith('.jpg') || customIconHref.toLowerCase().endsWith('.jpeg')
+                    ? 'image/jpeg'
+                    : customIconHref.toLowerCase().endsWith('.svg')
+                      ? 'image/svg+xml'
+                      : 'image/png')
+                : 'image/png';
+
+              const icons = customIconHref
+                ? [
+                    { rel: 'icon', type: iconType, sizes: '32x32', href: `${customIconHref}?v=${ts}` },
+                    { rel: 'icon', type: iconType, sizes: '16x16', href: `${customIconHref}?v=${ts}` },
+                    { rel: 'shortcut icon', type: iconType, sizes: '', href: `${customIconHref}?v=${ts}` },
+                    { rel: 'apple-touch-icon', type: iconType, sizes: '180x180', href: `${customIconHref}?v=${ts}` }
+                  ]
+                : [
+                    { rel: 'icon', type: 'image/png', sizes: '32x32', href: `/favicon-32x32.png?v=${ts}` },
+                    { rel: 'icon', type: 'image/png', sizes: '16x16', href: `/favicon-16x16.png?v=${ts}` },
+                    { rel: 'shortcut icon', type: 'image/x-icon', sizes: '', href: `/favicon.ico?v=${ts}` },
+                    { rel: 'apple-touch-icon', type: 'image/png', sizes: '180x180', href: `/apple-touch-icon.png?v=${ts}` }
+                  ];
 
               icons.forEach((item) => {
                 const link = document.createElement('link');

@@ -73,7 +73,8 @@ async function seedDefaults() {
           primaryColor: '#0B5E28',
           secondaryColor: '#EAB308',
           logoUrl: '/napps-logo.jpg',
-          customLogoUrl: '/napps-logo.jpg'
+          customLogoUrl: '/napps-logo.jpg',
+          faviconUrl: '/napps-logo.jpg'
         },
         features: {
           landing_page: true,

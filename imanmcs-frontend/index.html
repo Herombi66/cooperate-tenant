@@ -57,6 +57,26 @@
           var root = document.documentElement;
           root.classList.toggle('dark', isDark);
           root.style.colorScheme = isDark ? 'dark' : 'light';
+
+          // Immediately set tenant favicon & title before React boots to prevent FMCK flash on NAPPS-MCS
+          var host = (window.location.hostname || '').toLowerCase();
+          var qs = new URLSearchParams(window.location.search);
+          if (host.indexOf('nappsgombe') !== -1 || (qs.get('tenant') || '').toLowerCase() === 'napps-mcs') {
+            document.title = 'NAPPS Multipurpose Cooperative Society Limited (Gombe State)';
+            var oldIcons = document.querySelectorAll("link[rel*='icon'], link[rel='apple-touch-icon']");
+            for (var i = 0; i < oldIcons.length; i++) {
+              oldIcons[i].parentNode && oldIcons[i].parentNode.removeChild(oldIcons[i]);
+            }
+            var nappsIcon = document.createElement('link');
+            nappsIcon.rel = 'icon';
+            nappsIcon.type = 'image/jpeg';
+            nappsIcon.href = '/napps-logo.jpg?v=20261225';
+            document.head.appendChild(nappsIcon);
+            var nappsApple = document.createElement('link');
+            nappsApple.rel = 'apple-touch-icon';
+            nappsApple.href = '/napps-logo.jpg?v=20261225';
+            document.head.appendChild(nappsApple);
+          }
         } catch (e) {}
       })();
     </script>
