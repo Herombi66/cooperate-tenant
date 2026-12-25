@@ -9,7 +9,8 @@ const {
   submitAgreement, getAgreements, getAllAgreements,
   bulkImportLoans, bulkUpdateLoans,
   getPayslipDocuments, servePayslip, serveEducationalDocument,
-  getLoanEligibility, exportLoans
+  getLoanEligibility, exportLoans,
+  validateNappsMemberForLoan, validateNappsBatchForLoan
 } = require('../../../controllers/loanController');
 
 // --- Modular imports ---
@@ -92,6 +93,12 @@ router.get('/my-loans', authenticateToken, getCurrentLoans);
 
 // POST /loans/validate-grantor - Validate grantor PSN
 router.post('/validate-grantor', authenticateToken, validateGrantor);
+
+// POST /loans/validate-napps-member - Validate NAPPS Gombe annual dues & loan eligibility
+router.post('/validate-napps-member', authenticateToken, validateNappsMemberForLoan);
+
+// POST /loans/validate-napps-batch - Batch validate NAPPS Gombe members (admin/staff)
+router.post('/validate-napps-batch', authenticateToken, validateNappsBatchForLoan);
 
 // GET /loans/payslips - Get all payslip documents (admin) - MUST BE BEFORE /:id
 router.get('/payslips', authenticateToken, getPayslipDocuments);

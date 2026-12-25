@@ -73,6 +73,8 @@ services:
       NAPPS_SMTP_FROM_EMAIL: ${NAPPS_SMTP_FROM_EMAIL:-nappsmcsgombe2026@gmail.com}
       NAPPS_MAINTENANCE_EMAIL: ${NAPPS_MAINTENANCE_EMAIL:-candsngltd@gmail.com}
       NAPPS_MAINTENANCE_PASSWORD: ${NAPPS_MAINTENANCE_PASSWORD:-}
+      NAPPS_PORTAL_API_BASE_URL: ${NAPPS_PORTAL_API_BASE_URL:-https://www.nappsgombe.org/api/v1/integrations/cooperative}
+      NAPPS_PORTAL_API_KEY: ${NAPPS_PORTAL_API_KEY:-}
     volumes:
       - backend_uploads:/app/uploads
     ports:

@@ -73,6 +73,14 @@ const ApplyForLoan: React.FC = () => {
   const [nin, setNin] = useState<string>(user?.nin || '');
   const [bvn, setBvn] = useState<string>(user?.bvn || '');
   const isNappsScheme = Boolean(tenant?.settings?.non_interest_school_scheme) || tenant?.id === 'napps-mcs';
+  const requiresNappsDuesValidation = isNappsScheme && user?.membershipCategory !== 'non_napps_member';
+  const [nappsMembershipId, setNappsMembershipId] = useState<string>('');
+  const [nappsValidation, setNappsValidation] = useState<{
+    status: 'idle' | 'loading' | 'valid' | 'invalid';
+    memberName?: string;
+    validationToken?: string;
+    message?: string;
+  }>({ status: 'idle' });
   const [financingStructure, setFinancingStructure] = useState<string>('Murabaha');
   const [projectCost, setProjectCost] = useState<string>('');
 
@@ -401,9 +409,63 @@ const ApplyForLoan: React.FC = () => {
           return;
         }
       }
+
+      if (requiresNappsDuesValidation) {
+        if (!nappsMembershipId.trim()) {
+          toast.error('Please enter your NAPPS Gombe Membership ID (e.g. NAPPS/GMB/001) to verify your annual dues.');
+          return;
+        }
+        if (nappsValidation.status !== 'valid') {
+          const ok = await verifyNappsMembership();
+          if (!ok) return;
+        }
+      }
     }
 
     setStep((prev) => (prev < 4 ? ((prev + 1) as 1 | 2 | 3 | 4) : prev));
+  };
+
+  const verifyNappsMembership = async (): Promise<boolean> => {
+    const cleanId = nappsMembershipId.trim();
+    if (!cleanId) {
+      setNappsValidation({ status: 'invalid', message: 'Please enter your NAPPS Gombe Membership ID (e.g. NAPPS/GMB/001).' });
+      toast.error('Please enter your NAPPS Gombe Membership ID.');
+      return false;
+    }
+
+    setNappsValidation({ status: 'loading' });
+    try {
+      const res = await api.post('/loans/validate-napps-member', {
+        membership_id: cleanId,
+        loan_amount: parseFloat(formData.amount) || 0,
+        purpose: 'loan_application'
+      });
+      const data = res.data;
+      if (data?.eligible) {
+        setNappsValidation({
+          status: 'valid',
+          memberName: data.member?.full_name || '',
+          validationToken: data.validation_token || '',
+          message: data.decision_message || 'Active annual dues verified.'
+        });
+        toast.success(`NAPPS dues verified${data.member?.full_name ? ` for ${data.member.full_name}` : ''}!`);
+        return true;
+      } else {
+        const reason = data?.decision_message || data?.message || 'Annual dues verification failed.';
+        setNappsValidation({
+          status: 'invalid',
+          memberName: data?.member?.full_name || '',
+          message: reason
+        });
+        toast.error(reason);
+        return false;
+      }
+    } catch (err: any) {
+      const reason = err?.response?.data?.decision_message || err?.response?.data?.message || 'Unable to verify NAPPS annual dues right now.';
+      setNappsValidation({ status: 'invalid', message: reason });
+      toast.error(reason);
+      return false;
+    }
   };
 
   const goBack = () => setStep((prev) => (prev > 1 ? ((prev - 1) as 1 | 2 | 3 | 4) : prev));
@@ -606,6 +668,12 @@ const ApplyForLoan: React.FC = () => {
       payload.append('guarantor_relationship', 'Cooperative Member');
       if (nin.trim()) payload.append('nin', nin.trim());
       if (bvn.trim()) payload.append('bvn', bvn.trim());
+      if (nappsMembershipId.trim()) {
+        payload.append('napps_membership_id', nappsMembershipId.trim());
+      }
+      if (nappsValidation.validationToken) {
+        payload.append('napps_validation_token', nappsValidation.validationToken);
+      }
       if (isNappsScheme) {
         const selectedOption = loanTypes.find((lt) => lt.id === loanType);
         if (selectedOption?.productKey) {
@@ -1216,6 +1284,69 @@ const ApplyForLoan: React.FC = () => {
                       );
                     })()}
                   </div>
+
+                  {/* NAPPS Gombe Annual Dues Portal Verification */}
+                  {requiresNappsDuesValidation && (
+                    <div className="p-4 rounded-xl bg-emerald-50/70 border border-emerald-200 space-y-3">
+                      <div className="flex items-start justify-between gap-3">
+                        <div>
+                          <h4 className="text-sm font-semibold text-emerald-900">
+                            NAPPS Gombe Annual Dues Verification *
+                          </h4>
+                          <p className="text-xs text-emerald-800 mt-0.5">
+                            Enter your NAPPS Gombe Membership ID to verify your active annual dues payment with the NAPPS Gombe portal before submitting your loan application.
+                          </p>
+                        </div>
+                      </div>
+                      <div className="flex flex-col sm:flex-row gap-2">
+                        <input
+                          type="text"
+                          value={nappsMembershipId}
+                          onChange={(e) => {
+                            setNappsMembershipId(e.target.value);
+                            setNappsValidation({ status: 'idle' });
+                          }}
+                          className="flex-1 border border-emerald-300 rounded-lg px-3 py-2 bg-white font-mono text-sm uppercase"
+                          placeholder="e.g. NAPPS/GMB/001"
+                        />
+                        <button
+                          type="button"
+                          onClick={verifyNappsMembership}
+                          disabled={nappsValidation.status === 'loading'}
+                          className="px-4 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-semibold disabled:opacity-60 inline-flex items-center justify-center gap-2 whitespace-nowrap"
+                        >
+                          {nappsValidation.status === 'loading' ? (
+                            <>
+                              <Loader className="w-4 h-4 animate-spin" />
+                              Verifying...
+                            </>
+                          ) : (
+                            'Verify Annual Dues'
+                          )}
+                        </button>
+                      </div>
+                      {nappsValidation.status === 'valid' && (
+                        <div className="flex items-start gap-2 p-2.5 rounded-lg bg-green-100 border border-green-300 text-green-900 text-xs">
+                          <CheckCircle className="w-4 h-4 text-green-700 shrink-0 mt-0.5" />
+                          <div>
+                            <div className="font-semibold">
+                              Verified{nappsValidation.memberName ? `: ${nappsValidation.memberName}` : ''}
+                            </div>
+                            <div>{nappsValidation.message}</div>
+                          </div>
+                        </div>
+                      )}
+                      {nappsValidation.status === 'invalid' && (
+                        <div className="flex items-start gap-2 p-2.5 rounded-lg bg-red-50 border border-red-300 text-red-800 text-xs">
+                          <AlertCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+                          <div>
+                            <div className="font-semibold">Not Eligible — Loan Submission Blocked</div>
+                            <div>{nappsValidation.message}</div>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
 
                   {/* National ID (NIN) or BVN */}
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4 p-4 rounded-xl bg-gray-50 border border-gray-200">

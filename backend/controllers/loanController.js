@@ -1095,6 +1095,80 @@ const createLoan = async (req, res) => {
       };
     } catch (e) {}
 
+    // NAPPS Gombe Portal Annual Dues Validation (for napps-mcs tenant)
+    let nappsValidationAudit = null;
+    const activeLoanTenant = (req.tenantId || req.user?.tenant_id || '').toString().toLowerCase().trim();
+    if (activeLoanTenant === 'napps-mcs') {
+      const nappsGombeService = require('../services/nappsGombeService');
+      let applicantApp = null;
+      try {
+        const applicantUserRecord = await User.findByPk(targetUserId, {
+          include: [{ model: MembershipApplication, as: 'membershipApplication' }]
+        });
+        applicantApp = applicantUserRecord?.membershipApplication || null;
+      } catch (_) {}
+
+      const appMeta = (applicantApp?.metadata && typeof applicantApp.metadata === 'object') ? applicantApp.metadata : {};
+      const membershipCategory = appMeta.membership_category || 'napps_member';
+      const providedNappsId = (body.napps_membership_id || body.nappsMembershipId || appMeta.napps_membership_id || '').toString().trim();
+
+      if (nappsGombeService.isConfigured() && (membershipCategory !== 'non_napps_member' || providedNappsId)) {
+        if (!providedNappsId) {
+          return res.status(400).json({
+            success: false,
+            code: 'NAPPS_MEMBERSHIP_ID_REQUIRED',
+            message: 'Please enter your NAPPS Gombe Membership ID (e.g. NAPPS/GMB/001) to verify your active annual dues before submitting a loan application.'
+          });
+        }
+
+        const validation = await nappsGombeService.validateMember({
+          membershipId: providedNappsId,
+          purpose: 'loan_application',
+          loanAmount: amountNum
+        });
+
+        if (!validation.eligible) {
+          return res.status(400).json({
+            success: false,
+            code: 'NAPPS_DUES_NOT_ELIGIBLE',
+            message: validation.decision_message || 'Your NAPPS Gombe annual dues verification did not pass. Please settle your dues and try again.',
+            napps_validation: {
+              eligible: false,
+              membership_id: providedNappsId,
+              decision_message: validation.decision_message,
+              member: validation.member || null
+            }
+          });
+        }
+
+        nappsValidationAudit = {
+          eligible: true,
+          membership_id: providedNappsId,
+          validation_token: validation.validation_token || null,
+          member_name: validation.member?.full_name || null,
+          decision_message: validation.decision_message || 'Eligible',
+          validated_at: new Date().toISOString()
+        };
+
+        // Persist the member's verified NAPPS Gombe Membership ID for future applications
+        if (applicantApp && appMeta.napps_membership_id !== providedNappsId) {
+          try {
+            await applicantApp.update({
+              metadata: {
+                ...appMeta,
+                napps_membership_id: providedNappsId
+              }
+            });
+          } catch (_) {}
+        }
+      } else if (membershipCategory === 'non_napps_member') {
+        nappsValidationAudit = {
+          skipped: true,
+          reason: 'non_napps_member'
+        };
+      }
+    }
+
     const isNonInterestScheme = Boolean(ts.non_interest_school_scheme) || financing_scheme === 'non_interest_school_project';
 
     const newLoan = await Loan.create({
@@ -1124,6 +1198,8 @@ const createLoan = async (req, res) => {
         applicant_savings: applicantSavings,
         combined_guarantor_savings: combinedGuarantorSavings,
         cumulative_qualifying_savings: cumulativeQualifyingSavings,
+        ...(nappsValidationAudit ? { napps_validation: nappsValidationAudit } : {}),
+        ...(nappsValidationAudit?.validation_token ? { napps_validation_token: nappsValidationAudit.validation_token } : {}),
         ...(ts.enable_multi_stage_loan_approval ? { approval_chain: buildApprovalChainFromSettings(ts) } : {})
       }
     });
@@ -3487,8 +3563,89 @@ const getLoanEligibility = async (req, res) => {
   }
 };
 
+// POST /loans/validate-napps-member - Live NAPPS Gombe portal annual dues verification
+const validateNappsMemberForLoan = async (req, res) => {
+  try {
+    const activeTenant = (req.tenantId || req.user?.tenant_id || '').toString().toLowerCase().trim();
+    if (activeTenant !== 'napps-mcs') {
+      return res.json({
+        success: true,
+        skipped: true,
+        eligible: true,
+        decision_message: 'NAPPS Gombe validation is only required for the NAPPS-MCS tenant.'
+      });
+    }
+
+    const nappsGombeService = require('../services/nappsGombeService');
+    if (!nappsGombeService.isConfigured()) {
+      return res.status(503).json({
+        success: false,
+        eligible: false,
+        message: 'NAPPS Gombe portal integration is not configured on the server.'
+      });
+    }
+
+    const membershipId = (req.body.membership_id || req.body.napps_membership_id || '').toString().trim();
+    const loanAmount = req.body.loan_amount !== undefined ? Number(req.body.loan_amount) : null;
+    const purpose = (req.body.purpose || 'loan_application').toString().trim();
+
+    if (!membershipId) {
+      return res.status(400).json({
+        success: false,
+        eligible: false,
+        message: 'Please enter your NAPPS Gombe Membership ID (e.g. NAPPS/GMB/001).'
+      });
+    }
+
+    const result = await nappsGombeService.validateMember({
+      membershipId,
+      purpose,
+      loanAmount
+    });
+
+    return res.json({
+      success: true,
+      eligible: result.eligible,
+      decision_message: result.decision_message,
+      validation_token: result.validation_token,
+      member: result.member
+    });
+  } catch (error) {
+    console.error('Error validating NAPPS Gombe member:', error);
+    return res.status(500).json({
+      success: false,
+      eligible: false,
+      message: 'Failed to validate NAPPS Gombe membership status.'
+    });
+  }
+};
+
+// POST /loans/validate-napps-batch - Batch validate NAPPS Gombe members (admin/staff only)
+const validateNappsBatchForLoan = async (req, res) => {
+  try {
+    const allowedRoles = ['admin', 'super_admin', 'chairman', 'treasurer', 'financial_secretary', 'secretary', 'assistant_secretary'];
+    if (!allowedRoles.includes(String(req.user?.role || '').toLowerCase())) {
+      return res.status(403).json({ success: false, message: 'Access denied' });
+    }
+
+    const nappsGombeService = require('../services/nappsGombeService');
+    const membershipIds = req.body.membership_ids || [];
+    const purpose = req.body.purpose || 'loan_application';
+    const data = await nappsGombeService.validateBatch({ membershipIds, purpose });
+    return res.json({ success: true, data });
+  } catch (error) {
+    console.error('Error batch validating NAPPS Gombe members:', error);
+    return res.status(500).json({
+      success: false,
+      message: error.message || 'Failed to batch validate NAPPS Gombe members.'
+    });
+  }
+};
+
 module.exports = {
   validateGrantor,
+  validateNappsMemberForLoan,
+  validateNappsBatchForLoan,
   approveLoan,
   rejectLoan,
   getLoans,
