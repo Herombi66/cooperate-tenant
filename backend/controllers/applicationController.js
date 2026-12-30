@@ -151,8 +151,18 @@ const submitApplication = async (req, res) => {
       auto_approve = false // For admin direct creation
     } = req.body;
 
-    // Handle custom metadata
-    const metadata = req.body.metadata || {};
+    // Handle custom metadata (supports both JSON object and stringified JSON from multipart/form-data)
+    let metadata = req.body.metadata || {};
+    if (typeof metadata === 'string') {
+      try {
+        metadata = JSON.parse(metadata);
+      } catch {
+        metadata = {};
+      }
+    }
+    if (!metadata || typeof metadata !== 'object') {
+      metadata = {};
+    }
 
     const tenant_id = req.body.tenant_id ||
       metadata.tenant_id ||
@@ -164,6 +174,40 @@ const submitApplication = async (req, res) => {
     const tenantSettings = req.tenantSettings || {};
     const regFormConfig = tenantSettings.registration_form_config || {};
     const autoGeneratePsn = Boolean(tenantSettings.auto_generate_psn);
+    const requiresRegFeeProof = Boolean(tenantSettings.require_registration_fee_proof) || String(tenant_id).toLowerCase() === 'napps-mcs';
+    const configuredRegFee = Number(tenantSettings.registration_fee ?? (String(tenant_id).toLowerCase() === 'napps-mcs' ? 5000 : 2000)) || 5000;
+
+    // Strictly enforce mandatory registration fee payment receipt upload for NAPPS-MCS (and any tenant with require_registration_fee_proof)
+    if (requiresRegFeeProof && !auto_approve) {
+      if (!req.file) {
+        return res.status(400).json({
+          success: false,
+          code: 'REGISTRATION_RECEIPT_REQUIRED',
+          message: `Mandatory Requirement: Please pay the ₦${configuredRegFee.toLocaleString()} registration fee into the cooperative's bank account and upload your proof/receipt of payment (JPG, PNG, or PDF) to submit your registration.`
+        });
+      }
+      metadata = {
+        ...metadata,
+        registration_fee_amount: configuredRegFee,
+        registration_fee_receipt_url: `/uploads/registration-receipts/${req.file.filename}`,
+        registration_fee_receipt_name: req.file.originalname,
+        registration_fee_receipt_mime: req.file.mimetype,
+        registration_fee_receipt_size: req.file.size,
+        registration_fee_receipt_uploaded_at: new Date().toISOString(),
+        registration_fee_credited: false
+      };
+    } else if (req.file) {
+      metadata = {
+        ...metadata,
+        registration_fee_amount: configuredRegFee,
+        registration_fee_receipt_url: `/uploads/registration-receipts/${req.file.filename}`,
+        registration_fee_receipt_name: req.file.originalname,
+        registration_fee_receipt_mime: req.file.mimetype,
+        registration_fee_receipt_size: req.file.size,
+        registration_fee_receipt_uploaded_at: new Date().toISOString(),
+        registration_fee_credited: false
+      };
+    }
     const allowNonNappsRegistration = tenantSettings.allow_non_napps_registration !== false;
     const requestedCategory = (req.body.membership_category || metadata.membership_category || 'napps_member') === 'non_napps_member'
       ? 'non_napps_member'
@@ -1099,6 +1143,38 @@ const updateApplicationStatus = async (req, res) => {
         }
 
         console.log(`ℹ️ Application #${application.id} approved for user ${memberUser?.id || 'N/A'}. Pledged monthly contribution: ₦${application.contribution || 0}. Starting balance remains ₦0.00 until recorded in Contributions Management.`);
+
+        // Credit the ₦5,000 Registration Fee into the Cooperative General Fund & Revenue Account ONLY upon explicit admin approval
+        const appTenantId = (application.tenant_id || req.tenantId || '').toString().toLowerCase().trim();
+        const shouldCreditRegFee =
+          appTenantId === 'napps-mcs' ||
+          Boolean(req.tenantSettings?.require_registration_fee_proof);
+        if (shouldCreditRegFee) {
+          try {
+            const cooperativeFundService = require('../services/cooperativeFundService');
+            const regFeeAmount =
+              Number(currentMeta.registration_fee_amount) ||
+              Number(req.tenantSettings?.registration_fee) ||
+              5000;
+            const fundResult = await cooperativeFundService.recordRegistrationFee({
+              application,
+              memberUser,
+              amount: regFeeAmount,
+              adminUser: req.user
+            });
+            if (fundResult?.entry) {
+              updateData.metadata = {
+                ...updateData.metadata,
+                registration_fee_credited: true,
+                registration_fee_ledger_id: fundResult.entry.id,
+                registration_fee_credited_at: new Date().toISOString()
+              };
+              console.log(`💰 Credited ₦${regFeeAmount.toLocaleString()} Registration Fee to Cooperative General Fund (Entry #${fundResult.entry.id}${fundResult.duplicate ? ' - already credited' : ''})`);
+            }
+          } catch (fundErr) {
+            console.error('❌ Failed to credit Registration Fee to Cooperative General Fund:', fundErr);
+          }
+        }
       } catch (userCreationError) {
         console.error('❌ Failed to create user account or initial contribution:', userCreationError);
         return res.status(500).json({

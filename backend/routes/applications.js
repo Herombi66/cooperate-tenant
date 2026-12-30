@@ -1,5 +1,8 @@
 const express = require('express');
 const multer = require('multer');
+const path = require('path');
+const fs = require('fs');
+const crypto = require('crypto');
 const {
   submitApplication,
   checkDuplicateApplication,
@@ -56,8 +59,61 @@ const uploadMiddleware = (req, res, next) => {
   });
 };
 
+// Configure multer for Registration Fee Payment Proof uploads (JPG, PNG, PDF - max 5MB)
+const regReceiptDir = path.join(__dirname, '../uploads/registration-receipts');
+if (!fs.existsSync(regReceiptDir)) {
+  fs.mkdirSync(regReceiptDir, { recursive: true });
+}
+
+const regReceiptStorage = multer.diskStorage({
+  destination: (req, file, cb) => cb(null, regReceiptDir),
+  filename: (req, file, cb) => {
+    const ext = path.extname(file.originalname || '').toLowerCase() || '.jpg';
+    const safeExt = ['.jpg', '.jpeg', '.png', '.pdf'].includes(ext) ? ext : '.jpg';
+    const unique = `${Date.now()}_${crypto.randomBytes(6).toString('hex')}`;
+    cb(null, `reg_receipt_${unique}${safeExt}`);
+  }
+});
+
+const regReceiptUpload = multer({
+  storage: regReceiptStorage,
+  limits: { fileSize: 5 * 1024 * 1024 }, // 5MB limit
+  fileFilter: (req, file, cb) => {
+    const allowedMimes = ['image/jpeg', 'image/jpg', 'image/png', 'application/pdf'];
+    const ext = path.extname(file.originalname || '').toLowerCase();
+    const allowedExts = ['.jpg', '.jpeg', '.png', '.pdf'];
+    if (allowedMimes.includes(file.mimetype) && allowedExts.includes(ext)) {
+      cb(null, true);
+    } else {
+      cb(new Error('Invalid receipt file type. Only JPG, PNG, and PDF files are allowed.'), false);
+    }
+  }
+});
+
+const registrationReceiptMiddleware = (req, res, next) => {
+  const contentType = (req.headers['content-type'] || '').toLowerCase();
+  if (!contentType.includes('multipart/form-data')) {
+    return next();
+  }
+  regReceiptUpload.single('registration_receipt')(req, res, (err) => {
+    if (err) {
+      if (err.code === 'LIMIT_FILE_SIZE') {
+        return res.status(413).json({
+          success: false,
+          message: 'Receipt file is too large. Maximum allowed size is 5MB.'
+        });
+      }
+      return res.status(400).json({
+        success: false,
+        message: err.message || 'Invalid registration fee payment receipt file.'
+      });
+    }
+    return next();
+  });
+};
+
 // Public route - Submit membership application
-router.post('/apply', submitApplication);
+router.post('/apply', registrationReceiptMiddleware, submitApplication);
 router.post('/check-duplicate', checkDuplicateApplication);
 
 // Protected routes - Require authentication

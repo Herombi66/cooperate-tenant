@@ -275,17 +275,14 @@ export const MemberApplicationsPage: React.FC = () => {
 
   const submitRejection = async () => {
     if (!rejectingApp) return;
-    if (!rejectionReason.trim()) {
-      toast.error('Please enter a rejection reason.');
-      return;
-    }
 
+    const finalReason = rejectionReason.trim() || 'Application declined by administrator';
     setActionLoading(true);
     try {
       await api.put(`/applications/${rejectingApp.id}/status`, {
         status: 'rejected',
-        rejection_reason: rejectionReason.trim(),
-        review_notes: `Rejected by administrator: ${rejectionReason.trim()}`
+        rejection_reason: finalReason,
+        review_notes: `Rejected by administrator: ${finalReason}`
       });
 
       toast.success(`Application rejected. Reason recorded in audit history.`);
@@ -1128,6 +1125,50 @@ export const MemberApplicationsPage: React.FC = () => {
                 )}
               </div>
 
+              {/* Registration Fee Payment Proof Section */}
+              {selectedApplication.metadata?.registration_fee_receipt_url && (
+                <div className="border-2 border-emerald-200 bg-emerald-50/40 rounded-xl p-4 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h4 className="text-xs uppercase font-bold text-emerald-900 tracking-wider">
+                        Registration Fee Payment Receipt (₦{Number(selectedApplication.metadata?.registration_fee_amount || 5000).toLocaleString()})
+                      </h4>
+                      <p className="text-xs text-emerald-800 mt-0.5">
+                        {selectedApplication.metadata?.registration_fee_receipt_name || 'Uploaded payment proof'}
+                        {selectedApplication.metadata?.registration_fee_credited
+                          ? ' • Credited to Cooperative General Fund'
+                          : ' • Pending Admin Approval (will credit General Fund upon approval)'}
+                      </p>
+                    </div>
+                    <a
+                      href={selectedApplication.metadata.registration_fee_receipt_url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      download
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      View / Download Receipt
+                    </a>
+                  </div>
+                  <div className="bg-white rounded-lg border border-emerald-200 p-2 flex items-center justify-center max-h-80 overflow-auto">
+                    {String(selectedApplication.metadata.registration_fee_receipt_url).toLowerCase().endsWith('.pdf') ? (
+                      <iframe
+                        src={selectedApplication.metadata.registration_fee_receipt_url}
+                        title="Registration Fee Receipt"
+                        className="w-full h-72 rounded"
+                      />
+                    ) : (
+                      <img
+                        src={selectedApplication.metadata.registration_fee_receipt_url}
+                        alt="Registration Fee Payment Receipt"
+                        className="max-h-72 object-contain rounded"
+                      />
+                    )}
+                  </div>
+                </div>
+              )}
+
               {/* Section 7: Audit & Review History */}
               <div className="border border-gray-200 bg-gray-50/50 rounded-xl p-4">
                 <h4 className="text-xs uppercase font-bold text-gray-700 tracking-wider mb-3">
@@ -1242,7 +1283,7 @@ export const MemberApplicationsPage: React.FC = () => {
               rows={4}
               value={rejectionReason}
               onChange={(e) => setRejectionReason(e.target.value)}
-              placeholder="e.g. Incomplete verification documents, staff profile mismatch, or invalid cadre designation..."
+              placeholder="Optional: state reason for declining (e.g. unclear payment receipt, unverified transfer)..."
               className="w-full p-3 border border-gray-300 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-rose-500 focus:border-transparent transition mb-4"
             />
 
@@ -1257,7 +1298,7 @@ export const MemberApplicationsPage: React.FC = () => {
               <button
                 type="button"
                 onClick={submitRejection}
-                disabled={actionLoading || !rejectionReason.trim()}
+                disabled={actionLoading}
                 className="inline-flex items-center px-4 py-2 text-xs font-semibold text-white bg-rose-600 hover:bg-rose-700 rounded-lg transition disabled:opacity-50"
               >
                 {actionLoading ? <Loader className="w-3.5 h-3.5 animate-spin mr-1.5" /> : <X className="w-3.5 h-3.5 mr-1.5" />}

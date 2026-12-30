@@ -105,6 +105,11 @@ async function seedDefaults() {
           contact_email: 'nappsmcsgombe2026@gmail.com',
           contact_website: 'https://www.cooperative.nappsgombe.org',
           contribution_mode: 'member_self_upload',
+          require_registration_fee_proof: true,
+          registration_fee: 5000,
+          auto_deduct_registration_fee: false,
+          monthly_admin_fee: 1000,
+          auto_deduct_monthly_admin_fee: true,
           auto_generate_psn: true,
           allow_non_napps_registration: true,
           require_profile_completion: true,
@@ -161,9 +166,32 @@ async function seedDefaults() {
           }
         });
         console.log('✅ Initialized NAPPS MCS bye-law settings');
+      } else {
+        // Backfill mandatory ₦5,000 registration fee proof gate for existing NAPPS-MCS production config
+        const existingVal = typeof existingNappsConfig.value === 'string'
+          ? JSON.parse(existingNappsConfig.value)
+          : (existingNappsConfig.value || {});
+        if (existingVal.require_registration_fee_proof === undefined) {
+          await tenantSettingsService.update(nappsTenantId, {
+            require_registration_fee_proof: true,
+            registration_fee: 5000,
+            auto_deduct_registration_fee: false,
+            monthly_admin_fee: existingVal.monthly_admin_fee ?? 1000,
+            auto_deduct_monthly_admin_fee: existingVal.auto_deduct_monthly_admin_fee !== false
+          });
+          console.log('✅ Enabled mandatory ₦5,000 registration fee proof & General Fund settings for NAPPS MCS');
+        }
       }
     } catch (nappsSettingsErr) {
       console.warn('⚠️ NAPPS settings seed notice:', nappsSettingsErr.message);
+    }
+
+    // Ensure Cooperative General Fund ledger table exists
+    try {
+      const cooperativeFundService = require('../services/cooperativeFundService');
+      await cooperativeFundService.ensureTableReady();
+    } catch (fundErr) {
+      console.warn('⚠️ CooperativeRevenueEntry sync notice:', fundErr.message);
     }
 
     // Seed default school_lga custom field for NAPPS if missing

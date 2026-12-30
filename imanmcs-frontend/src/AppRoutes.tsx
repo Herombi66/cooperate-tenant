@@ -63,6 +63,7 @@ import { AuditorActivityLogsPage } from './pages/auditor/AuditorActivityLogsPage
 import { AuditorNotesPage } from './pages/auditor/AuditorNotesPage';
 import { AuditorReportsPage } from './pages/auditor/AuditorReportsPage';
 import { BylawsPage } from './pages/BylawsPage';
+import { CooperativeFundPage } from './pages/CooperativeFundPage';
 
 const ProtectedRoute: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { user, isLoading } = useAuth();
@@ -348,6 +349,18 @@ export const AppRoutes: React.FC = () => {
             <ProtectedRoute>
               <ModuleRouteGuard moduleKey="profit_distribution">
                 <ProfitSharingPage />
+              </ModuleRouteGuard>
+            </ProtectedRoute>
+          </AppLayout>
+        }
+      />
+      <Route
+        path="/cooperative-fund"
+        element={
+          <AppLayout>
+            <ProtectedRoute>
+              <ModuleRouteGuard allowedRoles={['admin', 'super_admin', 'chairman', 'president', 'treasurer', 'financial_secretary', 'secretary', 'assistant_secretary', 'auditor', 'state_auditor']}>
+                <CooperativeFundPage />
               </ModuleRouteGuard>
             </ProtectedRoute>
           </AppLayout>

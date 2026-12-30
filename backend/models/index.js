@@ -33,6 +33,7 @@ const ReceiptTemplateVersion = require('./ReceiptTemplateVersion');
 const ReceiptRecord = require('./ReceiptRecord');
 const DocumentTemplate = require('./DocumentTemplate');
 const DocumentTemplateVersion = require('./DocumentTemplateVersion');
+const CooperativeRevenueEntry = require('./CooperativeRevenueEntry');
 
 // Platform and Tenant Models
 const Tenant = require('./Tenant');
@@ -655,6 +656,7 @@ const models = {
   ReceiptRecord,
   DocumentTemplate,
   DocumentTemplateVersion,
+  CooperativeRevenueEntry,
   sequelize
 };
 

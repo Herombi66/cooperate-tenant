@@ -86,8 +86,10 @@ async function determineApplicableFee(userId, options = {}, tenantSettings = nul
   };
 
   const contributionsCount = await Contribution.count({ where: baseWhere, transaction });
-  if (contributionsCount === 0) {
-    return { type: registrationFee > 0 ? 'registration_fee' : 'none', amount: registrationFee };
+  // If tenant collects registration fee upfront at membership registration (e.g. NAPPS-MCS ₦5,000 proof),
+  // do not deduct registration_fee again from the first monthly contribution; apply monthly_admin_fee instead.
+  if (contributionsCount === 0 && !tenantSettings?.require_registration_fee_proof && registrationFee > 0) {
+    return { type: 'registration_fee', amount: registrationFee };
   }
   if (month != null && year != null) {
     const monthInt = parseInt(String(month), 10);
@@ -445,6 +447,20 @@ const createContribution = async (req, res) => {
     }
   } catch (e) {
     console.error('Fee deduction audit log failed:', e);
+  }
+
+  // Route collected Monthly Administrative Charge directly into Cooperative General Fund
+  if (fee && fee.type === 'monthly_admin_fee' && Number(fee.amount) > 0 && contribution?.status === 'approved') {
+    try {
+      const cooperativeFundService = require('../services/cooperativeFundService');
+      await cooperativeFundService.recordMonthlyAdminFee({
+        contribution,
+        amount: Number(fee.amount),
+        adminUser: req.user
+      });
+    } catch (fundErr) {
+      console.error('Failed to route monthly admin fee to Cooperative General Fund:', fundErr);
+    }
   }
 
   // Notify member (Fee notifications removed as per policy update)
@@ -926,6 +942,20 @@ const createContributionByPsn = async (req, res) => {
     }
   } catch (e) {
     console.error('Fee deduction audit log failed:', e);
+  }
+
+  // Route collected Monthly Administrative Charge directly into Cooperative General Fund
+  if (fee && fee.type === 'monthly_admin_fee' && Number(fee.amount) > 0 && contribution?.status === 'approved') {
+    try {
+      const cooperativeFundService = require('../services/cooperativeFundService');
+      await cooperativeFundService.recordMonthlyAdminFee({
+        contribution,
+        amount: Number(fee.amount),
+        adminUser: req.user
+      });
+    } catch (fundErr) {
+      console.error('Failed to route monthly admin fee to Cooperative General Fund:', fundErr);
+    }
   }
 
   // Notify member (Fee notifications removed as per policy update)
@@ -2192,6 +2222,24 @@ const approveContribution = async (req, res) => {
       approved_by: req.user.id,
       approval_date: new Date()
     });
+
+    // Automatically route collected Monthly Administrative Charge (₦1,000) into Cooperative General Fund & Revenue Account
+    try {
+      const cMeta = (contribution.metadata && typeof contribution.metadata === 'object') ? contribution.metadata : {};
+      if (cMeta.fee_type === 'monthly_admin_fee' && Number(cMeta.fee_deducted) > 0) {
+        const cooperativeFundService = require('../services/cooperativeFundService');
+        const fundResult = await cooperativeFundService.recordMonthlyAdminFee({
+          contribution,
+          amount: Number(cMeta.fee_deducted),
+          adminUser: req.user
+        });
+        if (fundResult?.entry) {
+          console.log(`💰 Credited ₦${Number(cMeta.fee_deducted).toLocaleString()} Monthly Admin Charge to Cooperative General Fund (Entry #${fundResult.entry.id})`);
+        }
+      }
+    } catch (fundErr) {
+      console.error('❌ Failed to route monthly admin fee to Cooperative General Fund:', fundErr);
+    }
 
     try {
       await Notification.create({

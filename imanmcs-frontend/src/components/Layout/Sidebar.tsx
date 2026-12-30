@@ -75,6 +75,7 @@ const navigationItems: Record<string, Array<{ name: string; href: string; icon: 
     { name: 'Layyah Management', href: '/admin-layyah', icon: Heart },
     { name: 'Animal Requests', href: '/admin-animal-requests', icon: ShoppingCart },
     { name: 'Expenses', href: '/expenses', icon: Receipt },
+    { name: 'Source of Funds', href: '/cooperative-fund', icon: TrendingUp },
     { name: 'Profit Sharing', href: '/profit-sharing', icon: TrendingUp },
     { name: 'Reports', href: '/reports', icon: FileText },
     { name: 'Cooperative Bylaws', href: '/bylaws', icon: FileText },
@@ -99,6 +100,7 @@ const navigationItems: Record<string, Array<{ name: string; href: string; icon: 
     { name: 'Layyah Management', href: '/admin-layyah', icon: Heart },
     { name: 'Animal Requests', href: '/admin-animal-requests', icon: ShoppingCart },
     { name: 'Expenses', href: '/expenses', icon: Receipt },
+    { name: 'Source of Funds', href: '/cooperative-fund', icon: TrendingUp },
     { name: 'Profit Sharing', href: '/profit-sharing', icon: TrendingUp },
     { name: 'Reports', href: '/reports', icon: FileText },
     { name: 'Cooperative Bylaws', href: '/bylaws', icon: FileText },
@@ -132,6 +134,7 @@ const navigationItems: Record<string, Array<{ name: string; href: string; icon: 
     { name: 'Loans', href: '/loans', icon: CreditCard },
     // { name: 'Layyah Management', href: '/admin-layyah', icon: Heart },
     { name: 'Expenses', href: '/expenses', icon: Receipt },
+    { name: 'Source of Funds', href: '/cooperative-fund', icon: TrendingUp },
     { name: 'Profit Sharing', href: '/profit-sharing', icon: TrendingUp },
     { name: 'Reports', href: '/reports', icon: FileText },
     { name: 'Cooperative Bylaws', href: '/bylaws', icon: FileText },
@@ -142,6 +145,7 @@ const navigationItems: Record<string, Array<{ name: string; href: string; icon: 
     { name: 'Loans', href: '/loans', icon: CreditCard },
     // { name: 'Layyah Management', href: '/admin-layyah', icon: Heart },
     { name: 'Expenses', href: '/expenses', icon: Receipt },
+    { name: 'Source of Funds', href: '/cooperative-fund', icon: TrendingUp },
     { name: 'Profit Sharing', href: '/profit-sharing', icon: TrendingUp },
     { name: 'Reports', href: '/reports', icon: FileText },
     { name: 'Cooperative Bylaws', href: '/bylaws', icon: FileText },
@@ -175,6 +179,7 @@ const navigationItems: Record<string, Array<{ name: string; href: string; icon: 
     { name: 'Loans', href: '/loans', icon: CreditCard },
     { name: 'Loan Repayments', href: '/loan-repayments', icon: Upload },
     { name: 'Expenses', href: '/expenses', icon: Receipt },
+    { name: 'Source of Funds', href: '/cooperative-fund', icon: TrendingUp },
     { name: 'Profit Sharing', href: '/profit-sharing', icon: TrendingUp },
     { name: 'Reports', href: '/reports', icon: FileText },
     { name: 'Cooperative Bylaws', href: '/bylaws', icon: FileText },
@@ -188,6 +193,7 @@ const navigationItems: Record<string, Array<{ name: string; href: string; icon: 
     { name: 'Loans', href: '/loans', icon: CreditCard },
     { name: 'Loan Repayments', href: '/loan-repayments', icon: Upload },
     { name: 'Expenses', href: '/expenses', icon: Receipt },
+    { name: 'Source of Funds', href: '/cooperative-fund', icon: TrendingUp },
     { name: 'Profit Sharing', href: '/profit-sharing', icon: TrendingUp },
     { name: 'Withdrawals', href: '/withdrawals', icon: Percent },
     { name: 'Reports', href: '/reports', icon: FileText },
@@ -208,6 +214,7 @@ const navigationItems: Record<string, Array<{ name: string; href: string; icon: 
     { name: 'Loans', href: '/loans', icon: CreditCard },
     { name: 'Loan Repayments', href: '/loan-repayments', icon: Upload },
     { name: 'Expenses', href: '/expenses', icon: Receipt },
+    { name: 'Source of Funds', href: '/cooperative-fund', icon: TrendingUp },
     { name: 'Profit Sharing', href: '/profit-sharing', icon: TrendingUp },
     { name: 'Withdrawals', href: '/withdrawals', icon: Percent },
     { name: 'Reports', href: '/reports', icon: FileText },
@@ -312,6 +319,14 @@ export const Sidebar: React.FC = () => {
 
     // Hide Withdrawals for FMCKSMCS tenant
     if (isFmcksmcs && i.href === '/withdrawals') return false;
+
+    // Gate Source of Funds (Cooperative General Fund) to NAPPS-MCS or tenants with require_registration_fee_proof
+    if (i.href === '/cooperative-fund') {
+      const isNappsTenant =
+        tenant?.id?.toLowerCase() === 'napps-mcs' ||
+        Boolean(tenant?.settings?.require_registration_fee_proof);
+      if (!isNappsTenant) return false;
+    }
 
     // Role specific overrides
     if (i.href === '/admin-animal-requests' && user.role === 'admin' && !user.canCreateAnimalRequests) return false;

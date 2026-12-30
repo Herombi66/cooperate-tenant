@@ -16,6 +16,7 @@ const contributionsRouter = require('./routes/contributions');
 const expensesRouter = require('./routes/expenses');
 const layyahRouter = require('./routes/layyah');
 const applicationsRouter = require('./routes/applications');
+const cooperativeFundRouter = require('./routes/cooperativeFund');
 const authRouter = require('./routes/auth');
 const membersRouter = require('./routes/members');
 // notifications router migrated to src/modules
@@ -252,6 +253,7 @@ apiRouter.use('/contributions', contributionsRouter);
 apiRouter.use('/expenses', requireModule('expenses'), expensesRouter);
 apiRouter.use('/layyah', requireModule('layyah'), layyahRouter);
 apiRouter.use('/applications', applicationsRouter);
+apiRouter.use('/cooperative-fund', cooperativeFundRouter);
 apiRouter.use('/auth', authRouter);
 apiRouter.use('/members', membersRouter);
 const apiModulesRouter = require('./src/modules');

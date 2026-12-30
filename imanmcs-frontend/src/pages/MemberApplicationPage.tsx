@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { User, Briefcase, FileText, CheckCircle } from 'lucide-react';
+import { User, Briefcase, FileText, CheckCircle, Upload, AlertTriangle, Landmark, X } from 'lucide-react';
 import toast from 'react-hot-toast';
 import api from '../services/api';
 import { useTenant } from '../contexts/TenantContext';
@@ -22,16 +22,44 @@ export const MemberApplicationPage: React.FC = () => {
 
   const [customFields, setCustomFields] = useState<any[]>([]);
   const autoGeneratePsn = Boolean(tenant?.settings?.auto_generate_psn) || tenantSlug === 'napps-mcs';
+  const requiresRegFeeProof = Boolean(tenant?.settings?.require_registration_fee_proof) || tenantSlug === 'napps-mcs';
   const allowNonNappsRegistration = tenant?.settings?.allow_non_napps_registration !== false;
   const currencySymbol = tenant?.settings?.currency_symbol || '₦';
-  const registrationFee = tenant?.settings?.auto_deduct_registration_fee !== false
+  const registrationFeeAmount = Number(tenant?.settings?.registration_fee ?? (tenantSlug === 'napps-mcs' ? 5000 : 2000)) || 5000;
+  const registrationFee = (!requiresRegFeeProof && tenant?.settings?.auto_deduct_registration_fee !== false)
     ? Number(tenant?.settings?.registration_fee ?? 2000)
     : 0;
   const monthlyAdminFee = tenant?.settings?.auto_deduct_monthly_admin_fee !== false
     ? Number(tenant?.settings?.monthly_admin_fee ?? 1000)
     : 0;
+  const bankNotice = tenant?.settings?.bank_account_notice;
   const [membershipCategory, setMembershipCategory] = useState<'napps_member' | 'non_napps_member'>('napps_member');
+  const [regReceiptFile, setRegReceiptFile] = useState<File | null>(null);
+  const [regReceiptPreview, setRegReceiptPreview] = useState<string | null>(null);
   const [submittedResult, setSubmittedResult] = useState<{ psn: string; id: any; category: string } | null>(null);
+
+  const handleRegReceiptChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const allowedTypes = ['image/jpeg', 'image/jpg', 'image/png', 'application/pdf'];
+    if (!allowedTypes.includes(file.type)) {
+      toast.error('Invalid file type. Please upload a JPG, PNG, or PDF receipt.');
+      e.target.value = '';
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      toast.error('Receipt file is too large. Maximum allowed size is 5MB.');
+      e.target.value = '';
+      return;
+    }
+    setRegReceiptFile(file);
+    if (file.type.startsWith('image/')) {
+      const url = URL.createObjectURL(file);
+      setRegReceiptPreview(url);
+    } else {
+      setRegReceiptPreview(null);
+    }
+  };
 
   useEffect(() => {
     if (!allowNonNappsRegistration && membershipCategory === 'non_napps_member') {
@@ -165,6 +193,10 @@ export const MemberApplicationPage: React.FC = () => {
           return false;
         }
       }
+      if (requiresRegFeeProof && !regReceiptFile) {
+        toast.error(`Mandatory Requirement: Please upload your ${currencySymbol}${registrationFeeAmount.toLocaleString()} registration fee payment receipt before proceeding.`);
+        return false;
+      }
       return true;
     }
 
@@ -253,8 +285,35 @@ export const MemberApplicationPage: React.FC = () => {
         throw error;
       }
 
-      // Make API call to backend
-      const response = await api.post('/applications/apply', applicationData);
+      if (requiresRegFeeProof && !regReceiptFile) {
+        toast.error(`Mandatory Requirement: Please upload your ${currencySymbol}${registrationFeeAmount.toLocaleString()} registration fee payment receipt to submit your registration.`);
+        return;
+      }
+
+      // Make API call to backend (multipart/form-data when receipt file is attached)
+      let response;
+      if (regReceiptFile) {
+        const fd = new FormData();
+        fd.append('name', applicationData.name);
+        if (applicationData.psn) fd.append('psn', applicationData.psn);
+        fd.append('email', applicationData.email);
+        fd.append('phone', applicationData.phone);
+        fd.append('facility_name', applicationData.facility_name);
+        fd.append('membership_category', applicationData.membership_category);
+        fd.append('next_of_kin_name', applicationData.next_of_kin_name);
+        fd.append('next_of_kin_phone', applicationData.next_of_kin_phone);
+        fd.append('savings', String(applicationData.savings));
+        fd.append('investment', String(applicationData.investment));
+        fd.append('target_saving', String(applicationData.target_saving));
+        fd.append('target_period', String(applicationData.target_period));
+        fd.append('metadata', JSON.stringify(applicationData.metadata));
+        fd.append('registration_receipt', regReceiptFile);
+        response = await api.post('/applications/apply', fd, {
+          headers: { 'Content-Type': 'multipart/form-data' }
+        });
+      } else {
+        response = await api.post('/applications/apply', applicationData);
+      }
 
       console.log('API Response:', response.data);
 
@@ -784,6 +843,85 @@ export const MemberApplicationPage: React.FC = () => {
           placeholder={`Tell us why you want to join ${tenant?.name || 'the Cooperative'}...`}
         />
       </div>
+
+      {/* Mandatory Registration Fee Payment Proof Upload (NAPPS-MCS) */}
+      {requiresRegFeeProof && (
+        <div className="p-5 rounded-xl bg-amber-50 border-2 border-amber-400 space-y-4">
+          <div className="flex items-start gap-3">
+            <AlertTriangle className="w-6 h-6 text-amber-700 shrink-0 mt-0.5" />
+            <div>
+              <h4 className="text-sm font-bold text-amber-950">
+                Mandatory Requirement: {currencySymbol}{registrationFeeAmount.toLocaleString()} Registration Fee Payment Proof *
+              </h4>
+              <p className="text-sm text-amber-900 mt-1 leading-relaxed">
+                Mandatory Requirement: Please pay the {currencySymbol}{registrationFeeAmount.toLocaleString()} registration fee into the cooperative&apos;s bank account and upload your proof/receipt of payment below. You cannot proceed with or submit your registration without uploading this receipt.
+              </p>
+            </div>
+          </div>
+
+          {bankNotice && (bankNotice.bank_name || bankNotice.account_number) && (
+            <div className="p-3.5 rounded-lg bg-white border border-amber-300 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-sm">
+              <div className="flex items-center gap-2 text-emerald-900 font-semibold">
+                <Landmark className="w-4 h-4 text-emerald-700 shrink-0" />
+                <span>Designated Cooperative Bank Account</span>
+              </div>
+              <div className="text-xs sm:text-sm text-gray-800 space-y-0.5 sm:text-right">
+                <div><strong>Bank:</strong> {bankNotice.bank_name || '—'}</div>
+                <div><strong>Account Number:</strong> <span className="font-mono font-bold text-emerald-800">{bankNotice.account_number || '—'}</span></div>
+                <div><strong>Account Name:</strong> {bankNotice.account_name || '—'}</div>
+              </div>
+            </div>
+          )}
+
+          <div>
+            <label htmlFor="registration-fee-receipt" className="block text-sm font-semibold text-gray-900 mb-2">
+              Upload Registration Fee Receipt (JPG, PNG, or PDF — Max 5MB) *
+            </label>
+            {!regReceiptFile ? (
+              <label
+                htmlFor="registration-fee-receipt"
+                className="flex flex-col items-center justify-center w-full h-32 border-2 border-dashed border-amber-400 rounded-xl cursor-pointer bg-white hover:bg-amber-50/50 transition"
+              >
+                <Upload className="w-7 h-7 text-amber-700 mb-1.5" />
+                <span className="text-sm font-semibold text-gray-800">Click to select your payment receipt</span>
+                <span className="text-xs text-gray-500 mt-0.5">Supports JPG, PNG, PDF (max 5MB)</span>
+                <input
+                  id="registration-fee-receipt"
+                  type="file"
+                  accept=".jpg,.jpeg,.png,.pdf,image/jpeg,image/png,application/pdf"
+                  onChange={handleRegReceiptChange}
+                  className="hidden"
+                />
+              </label>
+            ) : (
+              <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-300 flex items-center justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  {regReceiptPreview ? (
+                    <img src={regReceiptPreview} alt="Receipt preview" className="w-12 h-12 rounded object-cover border border-emerald-200 shrink-0" />
+                  ) : (
+                    <FileText className="w-10 h-10 text-emerald-700 shrink-0" />
+                  )}
+                  <div className="min-w-0">
+                    <div className="text-sm font-semibold text-emerald-950 truncate">{regReceiptFile.name}</div>
+                    <div className="text-xs text-emerald-700">{(regReceiptFile.size / 1024).toFixed(1)} KB — Ready for admin verification</div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRegReceiptFile(null);
+                    setRegReceiptPreview(null);
+                  }}
+                  className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-100"
+                  title="Remove receipt"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 
