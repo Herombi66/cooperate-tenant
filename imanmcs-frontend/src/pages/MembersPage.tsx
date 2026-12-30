@@ -4,6 +4,7 @@ import {
   Edit, Eye, EyeOff, MoreHorizontal, UserCheck, UserX, FileText
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
+import { useTenant } from '../contexts/TenantContext';
 import api from '../services/api';
 import toast from 'react-hot-toast';
 import { useTenantTerminology } from '../utils/tenantTerminology';
@@ -57,6 +58,7 @@ interface Member {
 
 export const MembersPage: React.FC = () => {
   const { user } = useAuth();
+  const { tenant } = useTenant();
   const { idLabel, isFmck } = useTenantTerminology();
   const [showAddModal, setShowAddModal] = useState(false);
   const [showAddPassword, setShowAddPassword] = useState(false);
