@@ -1,7 +1,7 @@
 <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 28px; border: 1px solid #e2e8f0; border-radius: 12px; background: #ffffff;"> 
     <div style="border-bottom: 2px solid #0F3D3D; padding-bottom: 14px; margin-bottom: 20px;">
-        <h2 style="color: #0F3D3D; margin: 0 0 6px 0;">Welcome to {{#if cooperative_name}}{{cooperative_name}}{{else}}FMCK SMCS{{/if}}</h2> 
-        <p style="color: #64748b; margin: 0; font-size: 14px;">Staff Multi-Purpose Cooperative Society Ltd</p> 
+        <h2 style="color: #0F3D3D; margin: 0 0 6px 0;">Welcome to {{#if cooperative_name}}{{cooperative_name}}{{else}}Cooperative Society{{/if}}</h2> 
+        <p style="color: #64748b; margin: 0; font-size: 14px;">Membership Approval &amp; Login Credentials</p> 
     </div>
     
     <p style="font-size: 15px; color: #1e293b; line-height: 1.6;">Dear <strong>{{#if recipient_name}}{{recipient_name}}{{else}}{{member_name}}{{/if}}</strong>,</p> 
@@ -9,10 +9,10 @@
     <p style="font-size: 15px; color: #334155; line-height: 1.6;">Congratulations! Your membership application has been successfully approved. You are now an official member of our cooperative society.</p> 
     
     <div style="background: #f8fafc; padding: 18px; border-left: 4px solid #0F3D3D; border-radius: 6px; margin: 24px 0;"> 
-        <h3 style="margin-top: 0; color: #0F3D3D; font-size: 16px;">Your Account Credentials:</h3> 
-        <p style="margin: 6px 0; color: #334155;"><strong>Staff PSN / ID:</strong> {{#if member_id}}{{member_id}}{{else}}{{psn}}{{/if}}</p> 
-        <p style="margin: 6px 0; color: #334155;"><strong>Login Email:</strong> {{#if member_email}}{{member_email}}{{else}}{{email}}{{/if}}</p> 
-        <p style="margin: 6px 0; color: #334155;"><strong>Temporary Password:</strong> <code style="background: #e2e8f0; padding: 3px 8px; border-radius: 4px; font-weight: bold; color: #0f172a;">{{#if temporary_password}}{{temporary_password}}{{else}}{{default_password}}{{/if}}</code></p> 
+        <h3 style="margin-top: 0; color: #0F3D3D; font-size: 16px;">Your Account Login Credentials:</h3> 
+        <p style="margin: 6px 0; color: #334155;"><strong>{{#if id_label}}{{id_label}}{{else}}Membership ID / PSN{{/if}}:</strong> <code style="background: #e2e8f0; padding: 2px 7px; border-radius: 4px; font-weight: bold; color: #0f172a; font-family: monospace;">{{#if member_id}}{{member_id}}{{else}}{{psn}}{{/if}}</code></p> 
+        <p style="margin: 6px 0; color: #334155;"><strong>Registered Email:</strong> {{#if member_email}}{{member_email}}{{else}}{{email}}{{/if}}</p> 
+        <p style="margin: 6px 0; color: #334155;"><strong>Temporary Password:</strong> <code style="background: #e2e8f0; padding: 3px 8px; border-radius: 4px; font-weight: bold; color: #0f172a; font-family: monospace;">{{#if temporary_password}}{{temporary_password}}{{else}}{{default_password}}{{/if}}</code></p> 
     </div> 
     
     <div style="background: #fffbeb; padding: 14px 18px; border-left: 4px solid #f59e0b; border-radius: 6px; margin: 20px 0;"> 

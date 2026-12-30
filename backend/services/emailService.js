@@ -349,10 +349,15 @@ class EmailService {
     const tenantInfo = await this.resolveTenantInfo(tid, requestOrigin);
     const portalLoginUrl = this.getPortalUrl('/login', tenantInfo, requestOrigin);
 
+    const isNapps = tenantInfo.tenantId === 'napps-mcs' || tenantInfo.tenantId === 'napps';
+    const isFmck = tenantInfo.tenantId === 'fmcksmcs' || tenantInfo.tenantId === 'fmck';
+    const idLabel = isNapps ? 'Membership ID' : (isFmck ? 'IPPIS / PSN' : 'Membership ID / PSN');
+
     const context = {
       recipient_name: name,
       member_name: name,
       full_name: name,
+      id_label: idLabel,
       member_id: psn,
       psn: psn,
       member_email: email,
@@ -441,12 +446,23 @@ class EmailService {
       throw new Error('Member has no registered email address on profile');
     }
 
+    const memberPsn = member.psn || member.membershipApplication?.psn || '';
+    const isNapps = tenantInfo.tenantId === 'napps-mcs' || tenantInfo.tenantId === 'napps';
+    const isFmck = tenantInfo.tenantId === 'fmcksmcs' || tenantInfo.tenantId === 'fmck';
+    const idLabel = isNapps ? 'Membership ID' : (isFmck ? 'IPPIS / PSN' : 'Membership ID / PSN');
+
     const context = {
       full_name: memberName.toUpperCase(),
       recipient_name: memberName,
+      id_label: idLabel,
+      member_id: memberPsn,
+      psn: memberPsn,
+      member_email: memberEmail,
+      email: memberEmail,
       admin_name: adminName,
       reset_time: new Date().toLocaleString('en-NG'),
       new_password: newPassword,
+      password: newPassword,
       login_link: portalLoginUrl,
       login_url: portalLoginUrl,
       cooperative_name: tenantInfo.name,

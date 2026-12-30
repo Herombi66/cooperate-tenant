@@ -324,7 +324,9 @@ const createMemberAccount = async (applicationId, password = null, sendEmail = t
   });
 
   // Send welcome email if requested
-  if (sendEmail && application) {
+  let emailSent = false;
+  let emailErrorMsg = null;
+  if (sendEmail && application && application.email) {
     try {
       await emailService.sendWelcomeEmail({
         name: application.name,
@@ -332,13 +334,16 @@ const createMemberAccount = async (applicationId, password = null, sendEmail = t
         psn: application.psn,
         tenant_id: application.tenant_id || user.tenant_id || 'fmcksmcs'
       }, passwordToHash, application.tenant_id || user.tenant_id || 'fmcksmcs');
+      emailSent = true;
+      console.log(`✅ [MEMBER CREATE] Welcome credentials email sent to ${application.email} (PSN: ${application.psn})`);
     } catch (emailError) {
-      console.error('Failed to send welcome email:', emailError);
+      emailErrorMsg = emailError?.message || 'Unknown email error';
+      console.error(`❌ [MEMBER CREATE] Failed to send welcome email to ${application.email}:`, emailError);
       // Don't fail the creation if email fails
     }
   }
 
-  return { user, generatedPassword: !password ? passwordToHash : null };
+  return { user, generatedPassword: !password ? passwordToHash : null, emailSent, emailError: emailErrorMsg };
 };
 
 const createMember = async (req, res) => {

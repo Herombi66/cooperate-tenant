@@ -1119,6 +1119,7 @@ const updateApplicationStatus = async (req, res) => {
 
     let generatedPassword = null;
     let memberUser = null;
+    let welcomeEmailSent = false;
 
     if (status === 'approved') {
       const currentMeta = application.metadata || {};
@@ -1134,9 +1135,10 @@ const updateApplicationStatus = async (req, res) => {
         memberUser = await User.findOne({ where: { membership_application_id: application.id } });
 
         if (!memberUser) {
-          const result = await createMemberAccount(application.id);
+          const result = await createMemberAccount(application.id, null, true);
           memberUser = result?.user;
           generatedPassword = result?.generatedPassword;
+          welcomeEmailSent = Boolean(result?.emailSent);
           console.log('✅ User account created successfully for approved application');
         } else {
           console.log('ℹ️ User account already exists for approved application:', memberUser?.id);
@@ -1238,7 +1240,11 @@ const updateApplicationStatus = async (req, res) => {
 
     res.json({
       success: true,
-      message: 'Application status updated successfully',
+      message: status === 'approved' && welcomeEmailSent && application.email
+        ? `Application approved! Login credentials have been sent to ${application.email}.`
+        : 'Application status updated successfully',
+      emailSent: welcomeEmailSent,
+      memberEmail: application.email || null,
       password: generatedPassword || 'Default Password',
       application
     });
