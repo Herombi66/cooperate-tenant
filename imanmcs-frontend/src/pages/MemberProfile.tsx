@@ -53,6 +53,11 @@ export const MemberProfile: React.FC = () => {
   const [schoolLga, setSchoolLga] = useState('');
   const [documentFile, setDocumentFile] = useState<File | null>(null);
   const [existingDocUrl, setExistingDocUrl] = useState<string | null>(user?.supportingDocumentUrl || null);
+  const [regFeeStatus, setRegFeeStatus] = useState<{ paid: boolean; amount: number; paidAt: string | null }>({
+    paid: false,
+    amount: 0,
+    paidAt: null
+  });
 
   useEffect(() => {
     if (requiresProfileCompletion) {
@@ -113,6 +118,11 @@ export const MemberProfile: React.FC = () => {
       const response = await api.get('/auth/me');
       const userData = response.data.user;
       const applicationData = userData?.profile || {};
+      setRegFeeStatus({
+        paid: Boolean(userData?.registration_fee_paid),
+        amount: Number(userData?.registration_fee_amount || 5000),
+        paidAt: userData?.registration_fee_paid_at || null
+      });
 
       setFormData({
         personalInfo: {
@@ -337,7 +347,13 @@ export const MemberProfile: React.FC = () => {
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-border pb-5">
         <div>
-          <h1 className="text-2xl md:text-3xl font-bold text-foreground flex items-center gap-2.5">
+          <h1 className="text-2xl md:text-3xl font-bold text-foreground flex items-center gap-2.5 flex-wrap">
+            {regFeeStatus.paid && (
+              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800 border border-emerald-300 order-last">
+                <BadgeCheck className="w-4 h-4 text-emerald-700" />
+                Fully Registered Member • ₦{regFeeStatus.amount.toLocaleString()} Registration Fee Paid
+              </span>
+            )}
             <div className="p-2 rounded-lg bg-primary-100 dark:bg-primary-950/60 text-primary-600 dark:text-primary-400">
               <User className="w-6 h-6" />
             </div>

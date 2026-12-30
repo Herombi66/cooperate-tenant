@@ -18,7 +18,8 @@ const {
   transferFunds,
   getMemberStatement,
   getCloseAccountPreview,
-  closeMemberAccount
+  closeMemberAccount,
+  recordMemberRegistrationFee
 } = require('../controllers/memberController');
 const { authenticateToken, authorizeRole, requireAdmin } = require('../middleware/auth');
 
@@ -87,6 +88,9 @@ router.get('/:id/statement', getMemberStatement);
 
 // POST /members/:id/transfer-funds - Transfer funds between savings/investment/target accounts (Admin/Treasurer/Chairman/FinSec)
 router.post('/:id/transfer-funds', authorizeRole(['admin', 'super_admin', 'chairman', 'treasurer', 'financial_secretary']), transferFunds);
+
+// POST /members/:id/record-registration-fee - Manually record ₦5,000 Registration Fee for existing member
+router.post('/:id/record-registration-fee', authorizeRole(['admin', 'super_admin', 'chairman', 'treasurer', 'financial_secretary', 'secretary']), recordMemberRegistrationFee);
 
 // PUT /members/:id - Update member (Admin/Chairman/Secretary/Assistant Secretary)
 router.put('/:id', authorizeRole(['admin', 'super_admin', 'chairman', 'secretary', 'assistant_secretary']), updateMember);

@@ -132,6 +132,10 @@ const getMembers = async (req, res) => {
         activeLoans: activeLoansCount,
         created_at: userData.created_at,
         updated_at: userData.updated_at,
+        registration_fee_paid: Boolean(application?.metadata?.registration_fee_paid || application?.metadata?.registration_fee_credited),
+        registration_fee_amount: Number(application?.metadata?.registration_fee_amount || 0),
+        registration_fee_paid_at: application?.metadata?.registration_fee_paid_at || application?.metadata?.registration_fee_credited_at || null,
+        fully_registered: Boolean((application?.metadata?.registration_fee_paid || application?.metadata?.registration_fee_credited) && userData.status === 'active'),
         // Include application data for reference
         membershipApplication: application
       };
@@ -2306,8 +2310,133 @@ const closeMemberAccount = async (req, res) => {
   }
 };
 
+// POST /members/:id/record-registration-fee - Manually record ₦5,000 Registration Fee for an existing/already-approved member
+const recordMemberRegistrationFee = async (req, res) => {
+  try {
+    const id = parseInt(req.params.id, 10);
+    if (!Number.isFinite(id) || id <= 0) {
+      return res.status(400).json({ success: false, message: 'Invalid member ID' });
+    }
+
+    const member = await User.findByPk(id, {
+      include: [{ model: MembershipApplication, as: 'membershipApplication' }]
+    });
+
+    if (!member || member.deleted_at || member.role === 'super_admin') {
+      return res.status(404).json({ success: false, message: 'Member not found' });
+    }
+
+    if (req.user && req.user.role !== 'super_admin') {
+      if (member.tenant_id && member.tenant_id !== req.user.tenant_id) {
+        return res.status(403).json({ success: false, message: 'Access denied: Cross-tenant operation not permitted' });
+      }
+    }
+
+    const application = member.membershipApplication;
+    if (!application) {
+      return res.status(404).json({ success: false, message: 'Membership application record not found for this member' });
+    }
+
+    const feeAmount = parseFloat(req.body?.amount ?? req.tenantSettings?.registration_fee ?? 5000);
+    if (!Number.isFinite(feeAmount) || feeAmount <= 0) {
+      return res.status(400).json({ success: false, message: 'Please provide a valid positive registration fee amount' });
+    }
+
+    const customReference = req.body?.reference ? String(req.body.reference).trim() : null;
+    const paymentDate = req.body?.payment_date ? new Date(req.body.payment_date) : new Date();
+    const notes = req.body?.notes ? String(req.body.notes).trim() : null;
+    const adminName = req.user?.membershipApplication?.name || req.user?.name || req.user?.email || 'Administrator';
+
+    const cooperativeFundService = require('../services/cooperativeFundService');
+    const fundResult = await cooperativeFundService.recordEntry({
+      tenantId: member.tenant_id || application.tenant_id || req.tenantId || 'napps-mcs',
+      category: 'registration_fee',
+      amount: feeAmount,
+      memberId: member.id,
+      memberApplicationId: application.id,
+      memberName: application.name,
+      memberPsn: application.psn,
+      reference: customReference || `REG-${application.psn || application.id}`,
+      receiptUrl: application.metadata?.registration_fee_receipt_url || null,
+      description: notes
+        ? `Registration Fee for ${application.name} (${application.psn || `App #${application.id}`}) — ${notes}`
+        : `Registration Fee for ${application.name} (${application.psn || `App #${application.id}`})`,
+      sourceKey: `reg_fee:app:${application.id}`,
+      sourceType: 'membership_application',
+      sourceId: application.id,
+      approvedBy: req.user?.id || null,
+      approvedByName: adminName,
+      entryDate: isNaN(paymentDate.getTime()) ? new Date() : paymentDate,
+      metadata: {
+        recorded_manually: true,
+        notes: notes || null
+      }
+    });
+
+    const prevMeta = (application.metadata && typeof application.metadata === 'object') ? application.metadata : {};
+    await application.update({
+      metadata: {
+        ...prevMeta,
+        registration_fee_paid: true,
+        registration_fee_amount: feeAmount,
+        registration_fee_credited: true,
+        registration_fee_ledger_id: fundResult?.entry?.id || prevMeta.registration_fee_ledger_id || null,
+        registration_fee_paid_at: (isNaN(paymentDate.getTime()) ? new Date() : paymentDate).toISOString(),
+        registration_fee_credited_at: new Date().toISOString(),
+        registration_fee_reference: customReference || `REG-${application.psn || application.id}`,
+        registration_fee_recorded_by: adminName,
+        fully_registered: true
+      }
+    });
+
+    try {
+      await Notification.create({
+        tenant_id: member.tenant_id || application.tenant_id || req.tenantId,
+        user_id: member.id,
+        type: 'registration_fee_verified',
+        title: 'Registration Fee Recorded — Fully Registered Member',
+        message: `Your ₦${feeAmount.toLocaleString()} registration fee has been verified and recorded by ${adminName}. You are now a fully registered member.`,
+        is_read: false
+      });
+    } catch (_) {}
+
+    try {
+      await ActivityLog.logActivity(
+        req.user,
+        'record_member_registration_fee',
+        'member',
+        member.id,
+        `Recorded ₦${feeAmount.toLocaleString()} registration fee for ${application.name} (${application.psn})`,
+        { amount: feeAmount, ledger_entry_id: fundResult?.entry?.id || null, duplicate: Boolean(fundResult?.duplicate) },
+        req
+      );
+    } catch (_) {}
+
+    return res.json({
+      success: true,
+      already_recorded: Boolean(fundResult?.duplicate),
+      message: fundResult?.duplicate
+        ? `Registration fee was already recorded for ${application.name}. Profile status synchronized.`
+        : `₦${feeAmount.toLocaleString()} registration fee recorded for ${application.name}. Member is now marked as fully registered and credited to the Cooperative General Fund.`,
+      data: {
+        member_id: member.id,
+        psn: application.psn,
+        name: application.name,
+        registration_fee_paid: true,
+        fully_registered: true,
+        amount: feeAmount,
+        ledger_entry: fundResult?.entry || null
+      }
+    });
+  } catch (error) {
+    console.error('recordMemberRegistrationFee error:', error);
+    return res.status(500).json({ success: false, message: 'Failed to record member registration fee' });
+  }
+};
+
 module.exports = {
   getMembers,
+  recordMemberRegistrationFee,
   getMemberById,
   createMember,
   createMemberAccount,

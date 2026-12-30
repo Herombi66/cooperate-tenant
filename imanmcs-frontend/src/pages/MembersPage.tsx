@@ -66,6 +66,12 @@ export const MembersPage: React.FC = () => {
   const [financialModalInitialTab, setFinancialModalInitialTab] = useState<'overview' | 'statement'>('overview');
   const [showEditModal, setShowEditModal] = useState(false);
   const [showMoreModal, setShowMoreModal] = useState(false);
+  const [showRegFeeModal, setShowRegFeeModal] = useState(false);
+  const [regFeeAmount, setRegFeeAmount] = useState('5000');
+  const [regFeeRef, setRegFeeRef] = useState('');
+  const [regFeeDate, setRegFeeDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [regFeeNotes, setRegFeeNotes] = useState('');
+  const [recordingRegFee, setRecordingRegFee] = useState(false);
   const [showCloseAccountModal, setShowCloseAccountModal] = useState(false);
   const [closePreviewLoading, setClosePreviewLoading] = useState(false);
   const [closePreviewData, setClosePreviewData] = useState<any>(null);
@@ -1566,6 +1572,38 @@ export const MembersPage: React.FC = () => {
             </div>
 
             <div className="space-y-2 mt-2">
+              {/* 0. Record ₦5,000 Registration Fee (for existing/already-approved NAPPS-MCS members) */}
+              {(tenant?.id?.toLowerCase() === 'napps-mcs' || Boolean(tenant?.settings?.require_registration_fee_proof)) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRegFeeAmount(String(tenant?.settings?.registration_fee ?? 5000));
+                    setRegFeeRef('');
+                    setRegFeeDate(new Date().toISOString().slice(0, 10));
+                    setRegFeeNotes('');
+                    setShowMoreModal(false);
+                    setShowRegFeeModal(true);
+                  }}
+                  className="w-full text-left p-3 rounded-xl hover:bg-emerald-50 flex items-center transition-colors group cursor-pointer border border-emerald-200 bg-emerald-50/40"
+                >
+                  <div className="w-10 h-10 rounded-xl bg-emerald-100 flex items-center justify-center mr-3.5 flex-shrink-0 text-xl">
+                    💳
+                  </div>
+                  <div>
+                    <div className="font-bold text-emerald-900 text-[15px]">
+                      {(selectedMember as any).registration_fee_paid
+                        ? 'Registration Fee Paid (Fully Registered)'
+                        : `Record ₦${Number(tenant?.settings?.registration_fee ?? 5000).toLocaleString()} Registration Fee`}
+                    </div>
+                    <div className="text-xs text-emerald-700">
+                      {(selectedMember as any).registration_fee_paid
+                        ? 'Recorded in member profile, statement & Cooperative General Fund'
+                        : 'Mark member as fully registered, add to their statement & credit General Fund'}
+                    </div>
+                  </div>
+                </button>
+              )}
+
               {/* 1. Reset Password */}
               <button
                 disabled={resettingPassword}
@@ -1745,6 +1783,120 @@ export const MembersPage: React.FC = () => {
                 Close
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Record Registration Fee Modal */}
+      {showRegFeeModal && selectedMember && (
+        <div className="fixed inset-0 bg-black/50 backdrop-blur-xs flex items-center justify-center z-50 p-4">
+          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md p-6">
+            <div className="flex items-center justify-between pb-3 border-b border-gray-100">
+              <div>
+                <h3 className="text-lg font-bold text-gray-900">Record Registration Fee</h3>
+                <p className="text-xs text-gray-500 mt-0.5">{selectedMember.name} • {idLabel}: {selectedMember.psn}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => { setShowRegFeeModal(false); setSelectedMember(null); }}
+                className="text-gray-400 hover:text-gray-600 p-1 rounded-lg"
+              >
+                ✕
+              </button>
+            </div>
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                const amt = parseFloat(regFeeAmount);
+                if (!Number.isFinite(amt) || amt <= 0) {
+                  toast.error('Please enter a valid positive amount');
+                  return;
+                }
+                try {
+                  setRecordingRegFee(true);
+                  const res = await api.post(`/members/${selectedMember.id}/record-registration-fee`, {
+                    amount: amt,
+                    reference: regFeeRef.trim() || undefined,
+                    payment_date: regFeeDate || undefined,
+                    notes: regFeeNotes.trim() || undefined
+                  });
+                  if (res.data?.success) {
+                    toast.success(res.data.message || 'Registration fee recorded successfully!');
+                    setShowRegFeeModal(false);
+                    setSelectedMember(null);
+                    fetchMembers();
+                  }
+                } catch (err: any) {
+                  toast.error(err?.response?.data?.message || 'Failed to record registration fee');
+                } finally {
+                  setRecordingRegFee(false);
+                }
+              }}
+              className="space-y-4 mt-4"
+            >
+              <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-xs text-emerald-900">
+                This will mark <strong>{selectedMember.name}</strong> as a <strong>Fully Registered Member</strong>, add the registration fee to their <strong>Statement of Account</strong>, and credit the <strong>Cooperative General Fund</strong>.
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">Registration Fee Amount (₦) *</label>
+                <input
+                  type="number"
+                  required
+                  min="1"
+                  step="0.01"
+                  value={regFeeAmount}
+                  onChange={(e) => setRegFeeAmount(e.target.value)}
+                  className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm font-semibold"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">Payment Date</label>
+                  <input
+                    type="date"
+                    value={regFeeDate}
+                    onChange={(e) => setRegFeeDate(e.target.value)}
+                    className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">Reference (Optional)</label>
+                  <input
+                    type="text"
+                    value={regFeeRef}
+                    onChange={(e) => setRegFeeRef(e.target.value)}
+                    placeholder="e.g. TRF-001"
+                    className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">Notes (Optional)</label>
+                <textarea
+                  rows={2}
+                  value={regFeeNotes}
+                  onChange={(e) => setRegFeeNotes(e.target.value)}
+                  placeholder="e.g. Paid via bank transfer to Zenith Bank"
+                  className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm"
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => { setShowRegFeeModal(false); setSelectedMember(null); }}
+                  className="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-lg"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={recordingRegFee}
+                  className="px-4 py-2 text-sm font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg disabled:opacity-60"
+                >
+                  {recordingRegFee ? 'Recording...' : 'Confirm & Record Fee'}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

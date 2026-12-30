@@ -1153,6 +1153,7 @@ const updateApplicationStatus = async (req, res) => {
           try {
             const cooperativeFundService = require('../services/cooperativeFundService');
             const regFeeAmount =
+              Number(req.body?.registration_fee_amount) ||
               Number(currentMeta.registration_fee_amount) ||
               Number(req.tenantSettings?.registration_fee) ||
               5000;
@@ -1165,9 +1166,13 @@ const updateApplicationStatus = async (req, res) => {
             if (fundResult?.entry) {
               updateData.metadata = {
                 ...updateData.metadata,
+                registration_fee_paid: true,
+                registration_fee_amount: regFeeAmount,
                 registration_fee_credited: true,
                 registration_fee_ledger_id: fundResult.entry.id,
-                registration_fee_credited_at: new Date().toISOString()
+                registration_fee_paid_at: currentMeta.registration_fee_receipt_uploaded_at || new Date().toISOString(),
+                registration_fee_credited_at: new Date().toISOString(),
+                fully_registered: true
               };
               console.log(`💰 Credited ₦${regFeeAmount.toLocaleString()} Registration Fee to Cooperative General Fund (Entry #${fundResult.entry.id}${fundResult.duplicate ? ' - already credited' : ''})`);
             }

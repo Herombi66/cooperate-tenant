@@ -7,6 +7,7 @@ const {
   ProfitShare,
   ContributionWithdrawal,
   LoanLiquidation,
+  CooperativeRevenueEntry,
   sequelize
 } = require('../models');
 const { Op } = require('sequelize');
@@ -110,6 +111,29 @@ const getMemberStatementData = async ({ userId, psn, startDate, endDate, period,
     ProfitShare.findAll({ where: profitWhere, order: [['paid_at', 'ASC'], ['id', 'ASC']], transaction }),
     LoanLiquidation.findAll({ where: liqWhere, order: [['created_at', 'ASC'], ['id', 'ASC']], transaction })
   ]);
+
+  // 6. Fetch member's Cooperative Fee entries (Registration Fee ₦5,000 & Monthly Admin Charges ₦1,000)
+  let revenueFeeEntries = [];
+  try {
+    if (CooperativeRevenueEntry) {
+      const feeOr = [{ member_id: user.id }];
+      if (app?.id) feeOr.push({ member_application_id: app.id });
+      const feeWhere = {
+        [Op.or]: feeOr,
+        category: { [Op.in]: ['registration_fee', 'monthly_admin_fee'] }
+      };
+      if (dateRange) {
+        feeWhere.entry_date = { [Op.between]: [dateRange.from, dateRange.to] };
+      }
+      revenueFeeEntries = await CooperativeRevenueEntry.findAll({
+        where: feeWhere,
+        order: [['entry_date', 'ASC'], ['id', 'ASC']],
+        transaction
+      });
+    }
+  } catch (feeErr) {
+    console.warn('⚠️ [statementHelper] Could not load CooperativeRevenueEntry fees:', feeErr.message);
+  }
 
   const statementEntries = [];
 
@@ -344,13 +368,77 @@ const getMemberStatementData = async ({ userId, psn, startDate, endDate, period,
     });
   });
 
+  // 6. Process Cooperative Fees (Registration Fee & Monthly Administrative Charges) for clear auditing
+  // These fees are credited to the Cooperative General Fund (non-equity), so affects_balance: false preserves member savings/investment running balance.
+  let totalRegFeesPaid = 0;
+  let totalMonthlyAdminFeesPaid = 0;
+  const recordedAdminFeeContribIds = new Set();
+
+  revenueFeeEntries.forEach((f) => {
+    const rawDate = new Date(f.entry_date || f.created_at);
+    const dateStr = rawDate.toISOString().slice(0, 10);
+    const feeAmt = parseFloat(f.amount || 0);
+    const isReg = f.category === 'registration_fee';
+
+    if (isReg) {
+      totalRegFeesPaid = Math.round((totalRegFeesPaid + feeAmt) * 100) / 100;
+    } else if (f.category === 'monthly_admin_fee') {
+      totalMonthlyAdminFeesPaid = Math.round((totalMonthlyAdminFeesPaid + feeAmt) * 100) / 100;
+      if (f.source_type === 'contribution' && f.source_id) {
+        recordedAdminFeeContribIds.add(Number(f.source_id));
+      }
+    }
+
+    statementEntries.push({
+      id: `fee-${f.id}`,
+      date: dateStr,
+      reference: f.reference || (isReg ? `REG-${f.id}` : `ADM-${f.id}`),
+      category: isReg ? 'Registration Fee' : 'Monthly Admin Charge',
+      account: 'Cooperative General Fund',
+      description: f.description || (isReg ? 'Cooperative Registration Fee' : 'Monthly Administrative Charge'),
+      debit: feeAmt,
+      credit: 0,
+      affects_balance: false,
+      status: 'PAID',
+      recorded_by: f.approved_by_name || 'Admin',
+      rawDate
+    });
+  });
+
+  // Fallback for historical contributions that had monthly_admin_fee deducted before CooperativeRevenueEntry existed
+  contributions.forEach((c) => {
+    const cMeta = (c.metadata && typeof c.metadata === 'object') ? c.metadata : {};
+    if (cMeta.fee_type === 'monthly_admin_fee' && Number(cMeta.fee_deducted) > 0 && !recordedAdminFeeContribIds.has(Number(c.id))) {
+      const feeAmt = parseFloat(cMeta.fee_deducted || 0);
+      totalMonthlyAdminFeesPaid = Math.round((totalMonthlyAdminFeesPaid + feeAmt) * 100) / 100;
+      const rawDate = new Date(c.approval_date || c.contribution_date || c.created_at);
+      const dateStr = rawDate.toISOString().slice(0, 10);
+      statementEntries.push({
+        id: `adm-ctb-${c.id}`,
+        date: dateStr,
+        reference: `ADM-${c.id}-${c.month}_${c.year}`,
+        category: 'Monthly Admin Charge',
+        account: 'Cooperative General Fund',
+        description: `Monthly Administrative Charge (${c.month}/${c.year})`,
+        debit: feeAmt,
+        credit: 0,
+        affects_balance: false,
+        status: 'PAID',
+        recorded_by: 'Admin',
+        rawDate
+      });
+    }
+  });
+
   // Sort strictly chronologically
   statementEntries.sort((a, b) => a.rawDate.getTime() - b.rawDate.getTime());
 
   // Calculate sequential running balance
   let runningBalance = 0;
   const ledger = statementEntries.map((entry) => {
-    runningBalance = Math.round((runningBalance + entry.credit - entry.debit) * 100) / 100;
+    if (entry.affects_balance !== false) {
+      runningBalance = Math.round((runningBalance + entry.credit - entry.debit) * 100) / 100;
+    }
     return {
       id: entry.id,
       date: entry.date,
@@ -400,6 +488,9 @@ const getMemberStatementData = async ({ userId, psn, startDate, endDate, period,
     totalOutstandingLoans = Math.round((totalOutstandingLoans + rem) * 100) / 100;
   }
 
+  const appMeta = (app?.metadata && typeof app.metadata === 'object') ? app.metadata : {};
+  const registrationFeePaid = Boolean(appMeta.registration_fee_paid || appMeta.registration_fee_credited || totalRegFeesPaid > 0);
+
   return {
     period: dateRange ? dateRange.label : 'All Time',
     member: {
@@ -409,7 +500,9 @@ const getMemberStatementData = async ({ userId, psn, startDate, endDate, period,
       email: app.email || 'N/A',
       phone: app.phone || null,
       facility_name: app.facility_name || null,
-      status: user.status
+      status: user.status,
+      registration_fee_paid: registrationFeePaid,
+      fully_registered: registrationFeePaid && user.status === 'active'
     },
     balances: {
       total_savings: totalApprovedSavings,
@@ -420,6 +513,8 @@ const getMemberStatementData = async ({ userId, psn, startDate, endDate, period,
       total_withdrawals_approved: totalApprovedWithdrawalSum,
       contribution_balance: contributionBalance,
       total_outstanding_loans: totalOutstandingLoans,
+      total_registration_fees_paid: totalRegFeesPaid,
+      total_monthly_admin_fees_paid: totalMonthlyAdminFeesPaid,
       net_balance: Math.max(0, Math.round((totalApprovedSavings + totalApprovedInvestment + netTargetSaving) * 100) / 100),
       closing_ledger_balance: runningBalance
     },
