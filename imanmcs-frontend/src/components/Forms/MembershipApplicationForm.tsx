@@ -169,7 +169,7 @@ export const MembershipApplicationForm: React.FC<MembershipApplicationFormProps>
 
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">
-                  {isFmck ? 'IPPIS Number *' : 'PSN (Personal Service Number) *'}
+                  {isFmck ? 'IPPIS Number *' : (idLabel !== 'PSN' ? `${idLabel} *` : 'PSN (Personal Service Number) *')}
                 </label>
                 <input
                   {...register('psn')}

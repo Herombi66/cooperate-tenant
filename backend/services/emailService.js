@@ -351,7 +351,7 @@ class EmailService {
 
     const isNapps = tenantInfo.tenantId === 'napps-mcs' || tenantInfo.tenantId === 'napps';
     const isFmck = tenantInfo.tenantId === 'fmcksmcs' || tenantInfo.tenantId === 'fmck';
-    const idLabel = isNapps ? 'Membership ID' : (isFmck ? 'IPPIS / PSN' : 'Membership ID / PSN');
+    const idLabel = isNapps ? 'NAPPS MCS Identification Number' : (isFmck ? 'IPPIS / PSN' : 'Membership ID / PSN');
 
     const context = {
       recipient_name: name,
@@ -449,7 +449,7 @@ class EmailService {
     const memberPsn = member.psn || member.membershipApplication?.psn || '';
     const isNapps = tenantInfo.tenantId === 'napps-mcs' || tenantInfo.tenantId === 'napps';
     const isFmck = tenantInfo.tenantId === 'fmcksmcs' || tenantInfo.tenantId === 'fmck';
-    const idLabel = isNapps ? 'Membership ID' : (isFmck ? 'IPPIS / PSN' : 'Membership ID / PSN');
+    const idLabel = isNapps ? 'NAPPS MCS Identification Number' : (isFmck ? 'IPPIS / PSN' : 'Membership ID / PSN');
 
     const context = {
       full_name: memberName.toUpperCase(),

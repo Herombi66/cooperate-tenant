@@ -140,7 +140,7 @@ const buildProfilePayload = (user, application, availableRoles = null) => {
 
 const login = async (req, res) => {
   try {
-    const rawId = req.body.psn || req.body.ippis || req.body.ippisNumber || req.body.ippis_number || req.body.username || req.body.email;
+    const rawId = req.body.napps_mcs_identification_number || req.body.napps_mcs_number || req.body.napps_identification_number || req.body.psn || req.body.ippis || req.body.ippisNumber || req.body.ippis_number || req.body.username || req.body.email;
     const psn = rawId ? String(rawId).trim() : '';
     console.log('[Auth] Login attempt for identifier:', psn ? `${psn.slice(0, 3)}***` : 'missing');
     const { password } = req.body;

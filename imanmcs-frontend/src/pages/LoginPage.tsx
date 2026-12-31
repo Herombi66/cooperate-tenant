@@ -157,14 +157,14 @@ export const LoginPage: React.FC = () => {
             </div>
             {regState.psn && (
               <p className="text-xs">
-                Your Membership No / PSN:{' '}
+                Your {idLabel}:{' '}
                 <span className="font-mono font-bold bg-white px-2 py-0.5 rounded border border-emerald-200">
                   {regState.psn}
                 </span>
               </p>
             )}
             <p className="text-xs text-emerald-800">
-              Once your application is approved by the administrator, use your Membership No and credentials sent to your email to sign in.
+              Once your application is approved by the administrator, use your {idLabel} and credentials sent to your email to sign in.
             </p>
           </div>
         )}
@@ -176,7 +176,7 @@ export const LoginPage: React.FC = () => {
           <form className="space-y-6" onSubmit={handleSubmit(onSubmit)}>
             <div>
               <label htmlFor="psn" className="block text-sm font-medium text-gray-700">
-                {isFmck ? 'IPPIS Number' : 'PSN (Personal Service Number)'}
+                {isFmck ? 'IPPIS Number' : (idLabel !== 'PSN' ? idLabel : 'PSN (Personal Service Number)')}
               </label>
               <input
                 {...register('psn')}

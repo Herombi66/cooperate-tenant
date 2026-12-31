@@ -151,7 +151,7 @@ async function seedDefaults() {
             display_seconds: 8
           },
           registration_form_config: {
-            psn: { visible: false, required: false, label: 'Membership No.' },
+            psn: { visible: false, required: false, label: 'NAPPS MCS Identification Number' },
             dateOfBirth: { visible: true, required: true, label: 'Date of Birth' },
             gender: { visible: true, required: true, label: 'Gender' },
             address: { visible: true, required: true, label: 'Residential Address' },

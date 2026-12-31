@@ -40,16 +40,16 @@ export const isFmckTenant = (tenant?: TenantConfig | null): boolean => {
 };
 
 /**
- * Get member ID label based on tenant: "IPPIS Number" for FMCK, "NAPPS ID Number" for NAPPS, "PSN" for others.
+ * Get member ID label based on tenant: "IPPIS Number" for FMCK, "NAPPS MCS Identification Number" for NAPPS-MCS, "PSN" for others.
  */
 export const getMemberIdLabel = (
   tenant?: TenantConfig | null,
   format: 'full' | 'short' | 'uppercase' = 'full'
 ): string => {
   if (isNappsSchemeTenant(tenant)) {
-    if (format === 'short') return 'NAPPS ID';
-    if (format === 'uppercase') return 'NAPPS ID';
-    return 'NAPPS ID Number';
+    if (format === 'short') return 'NAPPS MCS ID';
+    if (format === 'uppercase') return 'NAPPS MCS ID';
+    return 'NAPPS MCS Identification Number';
   }
 
   const isFmck = isFmckTenant(tenant);
@@ -72,9 +72,9 @@ export const getIdPlaceholder = (
   action: 'search' | 'enter' | 'type' = 'enter'
 ): string => {
   if (isNappsSchemeTenant(tenant)) {
-    if (action === 'search') return 'Search by NAPPS ID Number...';
-    if (action === 'type') return 'Type NAPPS ID Number to search...';
-    return 'Enter your NAPPS ID Number';
+    if (action === 'search') return 'Search by NAPPS MCS Identification Number...';
+    if (action === 'type') return 'Type NAPPS MCS Identification Number to search...';
+    return 'Enter your NAPPS MCS Identification Number';
   }
 
   const isFmck = isFmckTenant(tenant);

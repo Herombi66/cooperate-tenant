@@ -326,8 +326,9 @@ export const MemberApplicationPage: React.FC = () => {
       });
 
       // Show success message
+      const idLabelText = tenantSlug === 'napps-mcs' ? 'NAPPS MCS Identification Number' : 'Membership No / PSN';
       toast.success(
-        `Application submitted successfully! Membership No / PSN: ${submittedPsn}. Redirecting to login...`,
+        `Application submitted successfully! ${idLabelText}: ${submittedPsn}. Redirecting to login...`,
         { duration: 6000 }
       );
 
@@ -1007,7 +1008,7 @@ export const MemberApplicationPage: React.FC = () => {
               Application Submitted Successfully
             </div>
             <p className="text-sm">
-              Your Membership / PSN Number:{' '}
+              Your {tenantSlug === 'napps-mcs' ? 'NAPPS MCS Identification Number' : 'Membership / PSN Number'}:{' '}
               <span className="font-mono font-extrabold bg-white px-2.5 py-1 rounded border border-emerald-300">
                 {submittedResult.psn}
               </span>
