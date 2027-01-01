@@ -557,16 +557,17 @@ const updateProfile = async (req, res) => {
       console.log('📄 Profile supporting document uploaded:', supportingDocPath);
     }
 
-    // Sanitize fields to prevent PostgreSQL syntax errors with empty strings
+    // Sanitize fields to prevent PostgreSQL syntax errors & NOT NULL violations with empty strings
     const sanitizedUpdate = {};
-    if (name !== undefined) sanitizedUpdate.name = String(name || '').trim();
-    if (email !== undefined) sanitizedUpdate.email = String(email || '').trim();
-    if (phone !== undefined) sanitizedUpdate.phone = String(phone || '').trim();
-    if (address !== undefined) sanitizedUpdate.address = address ? String(address).trim() : null;
+    if (name !== undefined && String(name).trim()) sanitizedUpdate.name = String(name).trim();
+    if (email !== undefined && String(email).trim()) sanitizedUpdate.email = String(email).trim();
+    if (phone !== undefined && String(phone).trim()) sanitizedUpdate.phone = String(phone).trim().slice(0, 20);
+    if (address !== undefined) sanitizedUpdate.address = String(address || '').trim() || null;
 
     if (dateOfBirth !== undefined) {
       const cleanDate = String(dateOfBirth || '').trim();
-      sanitizedUpdate.date_of_birth = cleanDate ? cleanDate : null;
+      const parsedDate = cleanDate ? new Date(cleanDate) : null;
+      sanitizedUpdate.date_of_birth = (parsedDate && !isNaN(parsedDate.getTime())) ? cleanDate : null;
     }
 
     if (gender !== undefined) {
@@ -579,11 +580,18 @@ const updateProfile = async (req, res) => {
       sanitizedUpdate.marital_status = ['Single', 'Married', 'Divorced', 'Widowed'].includes(cleanStatus) ? cleanStatus : null;
     }
 
-    if (nextOfKin !== undefined) sanitizedUpdate.next_of_kin_name = nextOfKin ? String(nextOfKin).trim() : null;
-    if (nextOfKinPhone !== undefined) sanitizedUpdate.next_of_kin_phone = nextOfKinPhone ? String(nextOfKinPhone).trim() : null;
-    if (facilityName !== undefined) sanitizedUpdate.facility_name = facilityName ? String(facilityName).trim() : null;
-    if (position !== undefined) sanitizedUpdate.position = position ? String(position).trim() : null;
-    if (department !== undefined) sanitizedUpdate.department = department ? String(department).trim() : null;
+    // Preserve NOT NULL columns (next_of_kin_name, next_of_kin_phone, facility_name) when left blank
+    if (nextOfKin !== undefined && String(nextOfKin).trim()) {
+      sanitizedUpdate.next_of_kin_name = String(nextOfKin).trim();
+    }
+    if (nextOfKinPhone !== undefined && String(nextOfKinPhone).trim()) {
+      sanitizedUpdate.next_of_kin_phone = String(nextOfKinPhone).trim().slice(0, 20);
+    }
+    if (facilityName !== undefined && String(facilityName).trim()) {
+      sanitizedUpdate.facility_name = String(facilityName).trim();
+    }
+    if (position !== undefined) sanitizedUpdate.position = String(position || '').trim() || null;
+    if (department !== undefined) sanitizedUpdate.department = String(department || '').trim() || null;
 
     if (yearsOfExperience !== undefined) {
       const parsedYears = parseInt(String(yearsOfExperience || '').replace(/[^0-9]/g, ''), 10);
@@ -644,9 +652,16 @@ const updateProfile = async (req, res) => {
 
   } catch (error) {
     console.error('Update profile error:', error);
+    if (error?.name === 'SequelizeValidationError' || error?.name === 'SequelizeUniqueConstraintError') {
+      const detail = error.errors?.[0]?.message || error.message;
+      return res.status(400).json({
+        success: false,
+        message: detail || 'Invalid profile field values'
+      });
+    }
     res.status(500).json({
       success: false,
-      message: 'Failed to update profile'
+      message: error?.message || 'Failed to update profile'
     });
   }
 };

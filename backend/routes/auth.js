@@ -18,7 +18,7 @@ const loginLimiter = rateLimit({
   legacyHeaders: false
 });
 
-// Configure multer for profile image uploads
+// Configure multer for profile image & supporting document uploads
 const storage = multer.memoryStorage();
 const upload = multer({
   storage: storage,
@@ -26,14 +26,46 @@ const upload = multer({
     fileSize: 5 * 1024 * 1024, // 5MB limit
   },
   fileFilter: (req, file, cb) => {
-    // Check if file is an image
+    if (file.fieldname === 'documentFile') {
+      const allowedDocMimes = ['application/pdf', 'image/jpeg', 'image/jpg', 'image/png', 'image/webp'];
+      if (allowedDocMimes.includes(file.mimetype) || file.mimetype.startsWith('image/')) {
+        return cb(null, true);
+      }
+      return cb(new Error('Supporting document must be a PDF, JPG, PNG, or WEBP file.'), false);
+    }
+    // Profile picture must be an image
     if (file.mimetype.startsWith('image/')) {
       cb(null, true);
     } else {
-      cb(new Error('Only image files are allowed'), false);
+      cb(new Error('Only image files (JPG, PNG, WEBP) are allowed for profile pictures.'), false);
     }
   }
 });
+
+const profileUploadMiddleware = (req, res, next) => {
+  const contentType = (req.headers['content-type'] || '').toLowerCase();
+  if (!contentType.includes('multipart/form-data')) {
+    return next();
+  }
+  upload.fields([
+    { name: 'profileImage', maxCount: 1 },
+    { name: 'documentFile', maxCount: 1 }
+  ])(req, res, (err) => {
+    if (err) {
+      if (err.code === 'LIMIT_FILE_SIZE') {
+        return res.status(413).json({
+          success: false,
+          message: 'Uploaded file is too large. Maximum allowed size is 5MB.'
+        });
+      }
+      return res.status(400).json({
+        success: false,
+        message: err.message || 'Invalid file upload.'
+      });
+    }
+    return next();
+  });
+};
 
 // POST /auth/login
 router.post('/login', loginLimiter, login);
@@ -48,14 +80,11 @@ router.get('/me', authenticateToken, getProfile);
 
 router.get('/csrf', authenticateToken, getCsrfToken);
 
-// PUT /auth/profile - Protected route to update user profile with image upload
+// PUT /auth/profile - Protected route to update user profile with image & document upload
 router.put(
   '/profile',
   authenticateToken,
-  upload.fields([
-    { name: 'profileImage', maxCount: 1 },
-    { name: 'documentFile', maxCount: 1 }
-  ]),
+  profileUploadMiddleware,
   updateProfile
 );
 

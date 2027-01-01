@@ -123,6 +123,9 @@ export const MemberProfile: React.FC = () => {
         amount: Number(userData?.registration_fee_amount || 5000),
         paidAt: userData?.registration_fee_paid_at || null
       });
+      if (userData?.nin) setNin(String(userData.nin));
+      if (userData?.bvn) setBvn(String(userData.bvn));
+      if (userData?.supporting_document_url) setExistingDocUrl(String(userData.supporting_document_url));
 
       setFormData({
         personalInfo: {
