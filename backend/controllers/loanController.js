@@ -1124,7 +1124,15 @@ const createLoan = async (req, res) => {
         const validation = await nappsGombeService.validateMember({
           membershipId: providedNappsId,
           purpose: 'loan_application',
-          loanAmount: amountNum
+          loanAmount: amountNum,
+          req,
+          tenantId: activeLoanTenant,
+          trigger: 'loan_submission',
+          applicant: {
+            id: targetUserId,
+            name: applicantApp?.name || req.user?.membershipApplication?.name || req.user?.name || null,
+            psn: applicantApp?.psn || targetUserPsn || null
+          }
         });
 
         if (!validation.eligible) {
@@ -3600,7 +3608,15 @@ const validateNappsMemberForLoan = async (req, res) => {
     const result = await nappsGombeService.validateMember({
       membershipId,
       purpose,
-      loanAmount
+      loanAmount,
+      req,
+      tenantId: activeTenant,
+      trigger: 'live_check',
+      applicant: {
+        id: req.user?.id || null,
+        name: req.user?.membershipApplication?.name || req.user?.name || null,
+        psn: req.user?.membershipApplication?.psn || null
+      }
     });
 
     return res.json({
@@ -3631,7 +3647,7 @@ const validateNappsBatchForLoan = async (req, res) => {
     const nappsGombeService = require('../services/nappsGombeService');
     const membershipIds = req.body.membership_ids || [];
     const purpose = req.body.purpose || 'loan_application';
-    const data = await nappsGombeService.validateBatch({ membershipIds, purpose });
+    const data = await nappsGombeService.validateBatch({ membershipIds, purpose, req, tenantId: req.tenantId || req.user?.tenant_id || 'napps-mcs' });
     return res.json({ success: true, data });
   } catch (error) {
     console.error('Error batch validating NAPPS Gombe members:', error);
@@ -3642,10 +3658,41 @@ const validateNappsBatchForLoan = async (req, res) => {
   }
 };
 
+// GET /loans/napps-validation-logs - Admin tracker of all NAPPS Gombe Portal API validation fetches
+const getNappsValidationLogs = async (req, res) => {
+  try {
+    const allowedRoles = ['admin', 'super_admin', 'chairman', 'president', 'treasurer', 'financial_secretary', 'secretary', 'assistant_secretary', 'auditor', 'state_auditor'];
+    if (!allowedRoles.includes(String(req.user?.role || '').toLowerCase())) {
+      return res.status(403).json({ success: false, message: 'Access denied' });
+    }
+
+    const activeTenant = (req.tenantId || req.user?.tenant_id || 'napps-mcs').toString().toLowerCase().trim();
+    const { status = 'all', search = '', page = 1, limit = 15 } = req.query;
+
+    const nappsGombeService = require('../services/nappsGombeService');
+    const data = await nappsGombeService.getValidationLogs({
+      tenantId: activeTenant,
+      status,
+      search,
+      page,
+      limit
+    });
+
+    return res.json({ success: true, data });
+  } catch (error) {
+    console.error('Error fetching NAPPS validation logs:', error);
+    return res.status(500).json({
+      success: false,
+      message: 'Failed to load NAPPS Gombe portal validation logs'
+    });
+  }
+};
+
 module.exports = {
   validateGrantor,
   validateNappsMemberForLoan,
   validateNappsBatchForLoan,
+  getNappsValidationLogs,
   approveLoan,
   rejectLoan,
   getLoans,

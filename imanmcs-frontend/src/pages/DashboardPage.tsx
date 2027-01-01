@@ -1,14 +1,19 @@
 import React from 'react';
 import { useAuth } from '../contexts/AuthContext';
+import { useTenant } from '../contexts/TenantContext';
 import { AdminDashboard } from '../components/Dashboard/AdminDashboard';
 import { MemberDashboard } from '../components/Dashboard/MemberDashboard';
 import { TreasurerDashboard } from '../components/Dashboard/TreasurerDashboard';
 import { ChairmanDashboard } from '../components/Dashboard/ChairmanDashboard';
+import { NappsPortalValidationLogsPanel } from '../components/Dashboard/NappsPortalValidationLogsPanel';
 
 export const DashboardPage: React.FC = () => {
   const { user } = useAuth();
+  const { tenant } = useTenant();
 
   if (!user) return null;
+
+  const isNappsAdmin = user.role !== 'member' && tenant?.id?.toLowerCase() === 'napps-mcs';
 
   const renderDashboard = () => {
     switch (user.role) {
@@ -40,6 +45,7 @@ export const DashboardPage: React.FC = () => {
         </div>
       </div>
       {renderDashboard()}
+      {isNappsAdmin && <NappsPortalValidationLogsPanel />}
     </div>
   );
 };
